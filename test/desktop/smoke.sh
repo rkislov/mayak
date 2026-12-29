@@ -11,12 +11,18 @@ src=$PWD
 cd "$lab"
 trap 'jobs -pr | xargs -r kill 2>/dev/null || true' EXIT
 
+for invalid in 0s 301s; do
+  if ./view -first-frame-timeout "$invalid" >timeout.log 2>&1 || ! grep -q '1s до 5m' timeout.log; then
+    echo "Expected rejection of first frame timeout $invalid"; exit 1
+  fi
+done
+
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=MayakTestCA \
   -keyout ca.key -out ca-cert.pem 2>/dev/null
 openssl req -new -newkey rsa:2048 -nodes -subj /CN=localhost \
   -keyout server-key.pem -out server.csr 2>/dev/null
 openssl x509 -req -in server.csr -CA ca-cert.pem -CAkey ca.key -CAcreateserial \
-  -extfile <(echo 'subjectAltName=DNS:localhost,IP:127.0.0.1') -days 1 -out server-cert.pem
+  -extfile <(echo 'subjectAltName=DNS:localhost,DNS:rdp.lab.test,IP:127.0.0.1') -days 1 -out server-cert.pem
 openssl rand -hex 18 > viewer
 openssl rand -hex 18 > operator
 printf 'lab-ticket' > ticket
@@ -112,3 +118,43 @@ for profile in spice absolute rdp; do
   if [[ $protocol == spice ]]; then wait "$spice_pid" || true; fi
   echo "$profile OK"
 done
+
+# Use a fresh Shadow fixture for a matched pair of connections. With the
+# same TLS name, domain and password, only Negotiate may fall back to NTLM.
+if ! getent hosts rdp.lab.test | grep -Eq '^127\.0\.0\.1[[:space:]]'; then
+  echo 'Skipping Kerberos rejection test: use --add-host rdp.lab.test:127.0.0.1'
+  exit 0
+fi
+winpr-hash3 -u demo -p MayakDemo123 -d LAB.TEST -f sam > domain.sam
+freerdp-shadow-cli3 /port:23389 /sec:nla /sam-file:"$lab/domain.sam" +auth >domain.log 2>&1 &
+rdp_pid=$!
+sleep 2
+cat > no-kdc.conf <<'EOF'
+[libdefaults]
+ dns_lookup_kdc = false
+ dns_lookup_realm = false
+ udp_preference_limit = 1
+[realms]
+ LAB.TEST = {
+  kdc = 127.0.0.1:1
+ }
+EOF
+export KRB5_CONFIG="$lab/no-kdc.conf" KRB5CCNAME=MEMORY:fixture
+args=(-ca ca-cert.pem -cert server-cert.pem -key server-key.pem -user demo -domain LAB.TEST rdp rdp.lab.test:23389)
+status=0
+KRB5_TRACE="$lab/krb.trace" timeout 12 ./view -rdp-auth kerberos "${args[@]}" <rdp.pass >kerberos.log 2>&1 || status=$?
+if [[ $status != 1 ]] || grep -q 'Первый кадр' kerberos.log || ! grep -Fq '127.0.0.1:1' krb.trace; then
+  cat kerberos.log
+  echo 'Kerberos rejection test failed'
+  exit 1
+fi
+./view -rdp-auth negotiate "${args[@]}" <rdp.pass >negotiate.log 2>&1 &
+pid=$!
+for _ in {1..100}; do
+  grep -q 'Первый кадр' negotiate.log && break
+  kill -0 "$pid" 2>/dev/null || break
+  sleep .1
+done
+if ! grep -q 'Первый кадр' negotiate.log; then cat negotiate.log domain.log; exit 1; fi
+kill "$pid" "$rdp_pid"
+echo 'KDC unavailable: Kerberos refused, Negotiate succeeded with the same account'

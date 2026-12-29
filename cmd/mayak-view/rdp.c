@@ -70,7 +70,8 @@ static BOOL process_input(rdpContext *ctx) {
     return TRUE;
 }
 
-int run_rdp(char *host, int port, char *user, char *domain, char *password) {
+int run_rdp(char *host, int port, char *user, char *domain, char *password,
+            int kerberos, unsigned int frame_timeout_ms) {
     freerdp *f = freerdp_new();
     if (!f || !freerdp_context_new(f))
         return 1;
@@ -79,7 +80,16 @@ int run_rdp(char *host, int port, char *user, char *domain, char *password) {
     rdpContext *ctx = f->context;
     rdpSettings *s = ctx->settings;
     int result = 2;
-    if (!freerdp_settings_set_string(s, FreeRDP_ServerHostname, host) ||
+    // WinPR treats the list as individual switches, not an allowlist.
+    // Keep credentials separate from the caller's default Kerberos cache.
+    if (kerberos &&
+        (!freerdp_settings_set_string(s, FreeRDP_AuthenticationPackageList, "!ntlm,kerberos") ||
+         !freerdp_settings_set_string(s, FreeRDP_KerberosCache, "MEMORY:mayak")))
+        goto out;
+    // FreeRDP 3 uses TcpAckTimeout for session activation after NLA.
+    // The Go timer still bounds the entire connection up to the first frame.
+    if (!freerdp_settings_set_uint32(s, FreeRDP_TcpAckTimeout, frame_timeout_ms) ||
+        !freerdp_settings_set_string(s, FreeRDP_ServerHostname, host) ||
         !freerdp_settings_set_uint32(s, FreeRDP_ServerPort, port) ||
         !freerdp_settings_set_string(s, FreeRDP_Username, user) ||
         !freerdp_settings_set_string(s, FreeRDP_Domain, domain) ||

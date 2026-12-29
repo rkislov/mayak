@@ -7,7 +7,7 @@ package main
 #cgo pkg-config: freerdp3 winpr3 spice-client-glib-2.0
 #include <stdlib.h>
 #include "input.h"
-int run_rdp(char*,int,char*,char*,char*);
+int run_rdp(char*,int,char*,char*,char*,int,unsigned int);
 int run_spice(char*,char*,char*,char*,int,int);
 */
 import "C"
@@ -119,13 +119,18 @@ func main() {
 	log.SetFlags(0)
 	user := flag.String("user", "", "Пользователь RDP")
 	domain := flag.String("domain", "", "Домен RDP")
+	auth := flag.String("rdp-auth", "negotiate", "Аутентификация NLA: negotiate или kerberos (без NTLM)")
 	ca := flag.String("ca", "", "PEM доверенного CA цели")
 	cert := flag.String("cert", "", "Сертификат HTTPS")
 	key := flag.String("key", "", "Ключ HTTPS")
 	port := flag.Int("port", 8443, "Локальный порт просмотра")
+	frameTimeout := flag.Duration("first-frame-timeout", 35*time.Second, "Ожидание первого кадра от 1s до 5m")
 	control := flag.Bool("control", false, "Разрешить ввод оператору с отдельным паролем")
 	mouse := flag.String("spice-mouse", "auto", "Режим мыши SPICE: auto, absolute или relative")
 	flag.Parse()
+	if *frameTimeout < time.Second || *frameTimeout > 5*time.Minute {
+		log.Fatal("Для -first-frame-timeout укажите время от 1s до 5m")
+	}
 	protocol := flag.Arg(0)
 	host, service, err := net.SplitHostPort(flag.Arg(1))
 	number, e := strconv.Atoi(service)
@@ -137,6 +142,11 @@ func main() {
 	if !ok || (requested != 0 && (protocol != "spice" || !*control)) {
 		log.Fatal("Для -spice-mouse нужны auto, либо absolute/relative с -control и SPICE")
 	}
+	host, realm, err := rdpTarget(protocol, *auth, host, *user, *domain)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// verifyChain uses the same name as FreeRDP and the TERMSRV principal.
 	targetName = host
 	bundle, err := os.ReadFile(*ca)
 	roots = x509.NewCertPool()
@@ -185,8 +195,8 @@ func main() {
 	}
 	go func() {
 		select {
-		case <-time.After(35 * time.Second):
-			log.Fatal("Нет первого кадра за 35 секунд")
+		case <-time.After(*frameTimeout):
+			log.Fatalf("Нет первого кадра за %s", *frameTimeout)
 		case <-ready:
 			log.Printf("https://%s/ · просмотр под именем mayak", listener.Addr())
 			if err := srv.ServeTLS(listener, "", ""); err != nil {
@@ -198,7 +208,12 @@ func main() {
 	// Native libraries and their strings live for this single-session process.
 	var result C.int
 	if protocol == "rdp" {
-		result = C.run_rdp(cstring(host), C.int(number), cstring(*user), cstring(*domain), cstring(password))
+		var kerberos C.int
+		if *auth == "kerberos" {
+			kerberos = 1
+		}
+		result = C.run_rdp(cstring(targetName), C.int(number), cstring(*user), cstring(realm),
+			cstring(password), kerberos, C.uint(frameTimeout.Milliseconds()))
 	} else {
 		result = C.run_spice(cstring(host), cstring(service), cstring(*ca), cstring(password), interactive, requested)
 	}
