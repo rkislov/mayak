@@ -8,7 +8,7 @@ package main
 #include <stdlib.h>
 #include "input.h"
 int run_rdp(char*,int,char*,char*,char*);
-int run_spice(char*,char*,char*,char*,int);
+int run_spice(char*,char*,char*,char*,int,int);
 */
 import "C"
 
@@ -124,12 +124,18 @@ func main() {
 	key := flag.String("key", "", "Ключ HTTPS")
 	port := flag.Int("port", 8443, "Локальный порт просмотра")
 	control := flag.Bool("control", false, "Разрешить ввод оператору с отдельным паролем")
+	mouse := flag.String("spice-mouse", "auto", "Режим мыши SPICE: auto, absolute или relative")
 	flag.Parse()
 	protocol := flag.Arg(0)
 	host, service, err := net.SplitHostPort(flag.Arg(1))
 	number, e := strconv.Atoi(service)
 	if flag.NArg() != 2 || err != nil || host == "" || e != nil || number < 1 || number > 65535 || (protocol != "rdp" && protocol != "spice") || (protocol == "rdp" && *user == "") {
 		log.Fatal("mayak-view -ca ca.pem -cert web.pem -key web.key [-user name] rdp|spice host:port")
+	}
+	modes := map[string]C.int{"auto": 0, "relative": 1, "absolute": 2}
+	requested, ok := modes[*mouse]
+	if !ok || (requested != 0 && (protocol != "spice" || !*control)) {
+		log.Fatal("Для -spice-mouse нужны auto, либо absolute/relative с -control и SPICE")
 	}
 	targetName = host
 	bundle, err := os.ReadFile(*ca)
@@ -194,7 +200,7 @@ func main() {
 	if protocol == "rdp" {
 		result = C.run_rdp(cstring(host), C.int(number), cstring(*user), cstring(*domain), cstring(password))
 	} else {
-		result = C.run_spice(cstring(host), cstring(service), cstring(*ca), cstring(password), interactive)
+		result = C.run_spice(cstring(host), cstring(service), cstring(*ca), cstring(password), interactive, requested)
 	}
 	if result != 0 {
 		log.Fatalf("Соединение %s завершено с ошибкой %d", protocol, result)

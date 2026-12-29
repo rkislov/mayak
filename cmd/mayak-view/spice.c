@@ -8,10 +8,40 @@ static SpiceChannel *display, *main_channel, *inputs;
 static gboolean interactive, inputs_ready;
 static gboolean dirty, main_ready, display_ready;
 static int result = 1;
+static int requested_mode, active_mode;
+static gint64 negotiation_deadline;
+static gboolean positioned;
+static int last_x, last_y, last_width, last_height;
 
 static void stop(int reason) {
     result = reason;
     g_main_loop_quit(loop);
+}
+
+// Wait for MAIN to confirm the requested mode before exposing the screen.
+// In auto mode spice-gtk prefers client coordinates when available.
+static gboolean mouse_ready(void) {
+    int mode = 0;
+    g_object_get(main_channel, "mouse-mode", &mode, NULL);
+    if (requested_mode && mode != requested_mode) {
+        gint64 now = g_get_monotonic_time();
+        if (active_mode || (negotiation_deadline && now >= negotiation_deadline)) {
+            g_printerr("SPICE: requested mouse mode unavailable or lost\n");
+            stop(6);
+        } else if (!negotiation_deadline) {
+            negotiation_deadline = now + 5 * G_TIME_SPAN_SECOND;
+            spice_main_channel_request_mouse_mode(SPICE_MAIN_CHANNEL(main_channel), requested_mode);
+        }
+        return FALSE;
+    }
+    if (mode != SPICE_MOUSE_MODE_CLIENT && mode != SPICE_MOUSE_MODE_SERVER)
+        return FALSE;
+    if (mode != active_mode) {
+        active_mode = mode;
+        positioned = FALSE;
+        g_printerr("SPICE mouse: %s\n", mode == SPICE_MOUSE_MODE_CLIENT ? "absolute" : "relative");
+    }
+    return TRUE;
 }
 
 static void event(SpiceChannel *channel, SpiceChannelEvent ev, gpointer unused) {
@@ -66,12 +96,18 @@ static void destroyed(SpiceSession *session, SpiceChannel *channel, gpointer unu
 
 // All input dispatch runs on the GLib main context owning the channels.
 static gboolean process_input(gpointer unused) {
-    static int buttons, last_x, last_y;
-    static gboolean positioned;
+    static int buttons;
     SpiceDisplayPrimary p = {0};
     if (!inputs_ready || !main_ready || !display_ready ||
         !spice_display_channel_get_primary(display, 0, &p))
         return G_SOURCE_CONTINUE;
+    if (!mouse_ready())
+        return G_SOURCE_CONTINUE;
+    if (p.width != last_width || p.height != last_height) {
+        last_width = p.width;
+        last_height = p.height;
+        positioned = FALSE;
+    }
     SpiceInputsChannel *ch = SPICE_INPUTS_CHANNEL(inputs);
     MayakInput e;
     for (int i = 0; i < 64 && nextInput(&e); ++i) {
@@ -82,11 +118,9 @@ static gboolean process_input(gpointer unused) {
                 spice_inputs_channel_key_release(ch, e.code);
             continue;
         }
-        int mode = 0;
-        g_object_get(main_channel, "mouse-mode", &mode, NULL);
         int x = coordinate(e.x, p.width);
         int y = coordinate(e.y, p.height);
-        if (mode == SPICE_MOUSE_MODE_CLIENT)
+        if (active_mode == SPICE_MOUSE_MODE_CLIENT)
             spice_inputs_channel_position(ch, x, y, 0, buttons);
         else if (positioned && (x != last_x || y != last_y))
             spice_inputs_channel_motion(ch, x - last_x, y - last_y, buttons);
@@ -110,7 +144,7 @@ static gboolean process_input(gpointer unused) {
 
 static gboolean tick(gpointer unused) {
     SpiceDisplayPrimary p = {0};
-    if (!dirty || (interactive && !inputs_ready) || !main_ready || !display_ready || !display ||
+    if (!dirty || (interactive && !active_mode) || !main_ready || !display_ready || !display ||
         !spice_display_channel_get_primary(display, 0, &p))
         return G_SOURCE_CONTINUE;
     if ((p.format != SPICE_SURFACE_FMT_32_xRGB && p.format != SPICE_SURFACE_FMT_32_ARGB) ||
@@ -120,7 +154,8 @@ static gboolean tick(gpointer unused) {
     return G_SOURCE_CONTINUE;
 }
 
-int run_spice(char *host, char *port, char *ca, char *ticket, int control) {
+int run_spice(char *host, char *port, char *ca, char *ticket, int control, int requested) {
+    requested_mode = requested;
     interactive = control;
     loop = g_main_loop_new(NULL, FALSE);
     SpiceSession *session = spice_session_new();

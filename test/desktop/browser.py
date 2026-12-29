@@ -18,6 +18,7 @@ def call(path, body=None, method="POST"):
         return json.load(result)["value"]
 
 
+protocol = sys.argv[1]
 driver = subprocess.Popen(["chromedriver", "--port=9515"], stdout=subprocess.DEVNULL)
 try:
     time.sleep(0.5)
@@ -54,6 +55,17 @@ try:
     x += 50
     mouse("mouseMoved", button="left", buttons=1)
     mouse("mouseReleased", button="left", clickCount=1)
+    if protocol == "absolute":
+        # Recompute object-contain bounds at two different viewport sizes.
+        for width, height, fx, fy in [(1280,920,.2,.7),(870,680,.85,.25)]:
+            cdp("Emulation.setDeviceMetricsOverride", width=width, height=height,
+                deviceScaleFactor=1, mobile=False)
+            x, y = js(f"""const d=document.querySelector('#desktop'), r=d.getBoundingClientRect();
+                const scale=Math.min(r.width/d.naturalWidth,r.height/d.naturalHeight);
+                return [Math.round(r.left+r.width/2+({fx}-.5)*scale*d.naturalWidth),
+                        Math.round(r.top+r.height/2+({fy}-.5)*scale*d.naturalHeight)];""")
+            mouse("mousePressed", button="left", buttons=1, clickCount=1)
+            mouse("mouseReleased", button="left", clickCount=1)
     for button, mask in [("right", 2), ("middle", 4)]:
         mouse("mousePressed", button=button, buttons=mask, clickCount=1)
         mouse("mouseReleased", button=button, clickCount=1)
@@ -74,13 +86,27 @@ finally:
     driver.wait(timeout=5)
 
 # Verify at the target, independently of HTTP responses and the MJPEG stream.
-protocol = sys.argv[1]
-if protocol == "spice":
+if protocol in ("spice", "absolute"):
     trace = Path("events.log").read_text()
     for name in ["button left", "button right", "button middle", "button wheel-up",
                  "key qcode a", "key qcode right", "key qcode shift"]:
         assert name + ", down 1" in trace and name + ", down 0" in trace, name
-    assert re.search(r"input_event_rel .*axis x, value [1-9]", trace), "SPICE movement"
+    if protocol == "absolute":
+        assert "input_event_rel " not in trace
+        position, clicks = {}, []
+        for line in trace.splitlines():
+            match = re.search(r"input_event_abs .*axis ([xy]), value (0x[0-9a-f]+)", line)
+            if match:
+                position[match[1]] = int(match[2], 16) / 32767
+            if "button left, down 1" in line:
+                clicks.append((position["x"], position["y"]))
+        expected = [(.5,.5),(.2,.7),(.85,.25)]
+        assert len(clicks) == len(expected), clicks
+        for (x,y),(fx,fy) in zip(clicks,expected):
+            assert abs(x-fx)<.008 and abs(y-fy)<.008, clicks
+        print("QEMU absolute clicks:", clicks)
+    else:
+        assert re.search(r"input_event_rel .*axis x, value [1-9]", trace), "SPICE movement"
 else:
     trace = Path("xev.log").read_text()
     for button in range(1, 5):
