@@ -32,6 +32,7 @@ import (
 	"unsafe"
 
 	"github.com/rkislov/mayak/internal/desktop"
+	"github.com/rkislov/mayak/internal/webauth"
 )
 
 var (
@@ -125,8 +126,10 @@ func main() {
 	key := flag.String("key", "", "Ключ HTTPS")
 	port := flag.Int("port", 8443, "Локальный порт просмотра")
 	frameTimeout := flag.Duration("first-frame-timeout", 35*time.Second, "Ожидание первого кадра от 1s до 5m")
-	control := flag.Bool("control", false, "Разрешить ввод оператору с отдельным паролем")
+	control := flag.Bool("control", false, "Разрешить ввод оператору")
 	mouse := flag.String("spice-mouse", "auto", "Режим мыши SPICE: auto, absolute или relative")
+	var webAuth webauth.Config
+	webAuth.Flags(flag.CommandLine, true)
 	flag.Parse()
 	if *frameTimeout < time.Second || *frameTimeout > 5*time.Minute {
 		log.Fatal("Для -first-frame-timeout укажите время от 1s до 5m")
@@ -158,7 +161,7 @@ func main() {
 		log.Fatal(err)
 	}
 	if stat, err := os.Stdin.Stat(); err != nil || stat.Mode()&os.ModeCharDevice != 0 {
-		log.Fatal("Передайте две строки через защищённый файл или канал stdin")
+		log.Fatal("Передайте секреты через защищённый файл или канал stdin")
 	}
 	scanner := bufio.NewScanner(io.LimitReader(os.Stdin, 8192))
 	line := func() string {
@@ -167,20 +170,35 @@ func main() {
 		}
 		return scanner.Text()
 	}
-	password, viewer := line(), line()
+	password := line()
 	if protocol == "spice" && len(password) > 60 {
 		log.Fatal("Слишком длинный билет SPICE")
 	}
-	if len(viewer) < 16 || password == viewer {
-		log.Fatal("Нужен отдельный пароль просмотра от 16 байт")
+	var handler http.Handler
+	var url string
+	if webAuth.Enabled() {
+		sso, err := webAuth.Open(*port, *control, pair)
+		if err != nil {
+			log.Fatal(err)
+		}
+		handler = screen.Kerberos(sso)
+		url = "https://" + sso.Host + "/ · Kerberos"
+	} else {
+		viewer := line()
+		if len(viewer) < 16 || password == viewer {
+			log.Fatal("Нужен отдельный пароль просмотра от 16 байт")
+		}
+		var operator string
+		if *control {
+			operator = line()
+			if len(operator) < 16 || operator == password || operator == viewer {
+				log.Fatal("Нужен отдельный пароль оператора от 16 байт")
+			}
+		}
+		handler = screen.Handler(viewer, operator)
 	}
-	var operator string
 	var interactive C.int
 	if *control {
-		operator = line()
-		if len(operator) < 16 || operator == password || operator == viewer {
-			log.Fatal("Нужен отдельный пароль оператора от 16 байт")
-		}
 		interactive = 1
 	}
 	listener, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", *port))
@@ -188,7 +206,7 @@ func main() {
 		log.Fatal(err)
 	}
 	srv := http.Server{
-		Handler:           screen.Handler(viewer, operator),
+		Handler:           handler,
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       30 * time.Second,
@@ -198,7 +216,10 @@ func main() {
 		case <-time.After(*frameTimeout):
 			log.Fatalf("Нет первого кадра за %s", *frameTimeout)
 		case <-ready:
-			log.Printf("https://%s/ · просмотр под именем mayak", listener.Addr())
+			if url == "" {
+				url = fmt.Sprintf("https://%s/ · просмотр под именем mayak", listener.Addr())
+			}
+			log.Print(url)
 			if err := srv.ServeTLS(listener, "", ""); err != nil {
 				log.Fatal(err)
 			}

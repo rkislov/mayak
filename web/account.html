@@ -1,0 +1,17 @@
+<form id="account" class="tile max-w-full flex items-center gap-2 p-1 pl-4" method="post" action="/logout">
+<div class="min-w-0">
+ <span class="flex items-center gap-1.5 text-xs text-accent font-semibold"><span class="size-2 rounded-full bg-accent"></span>Kerberos</span>
+ <bdi id="principal" class="block max-w-56 truncate text-sm font-medium" title="{{.Principal}}">{{.Principal}}</bdi>
+</div>
+<button class="choice bg-soft text-accent" type="submit">Выйти</button>
+</form>
+<template id="signed-out">
+<main class="min-h-screen flex items-center justify-center p-5">
+ <div class="tile p-7 max-w-md">
+  <p class="text-sm text-accent font-bold">Маяк · Kerberos</p>
+  <h1 class="text-2xl font-semibold mt-2">Сеанс завершён</h1>
+  <p class="text-muted mt-2">Билет Kerberos остался в системе. На общем компьютере выйдите из учётной записи ОС.</p>
+  <a class="choice bg-soft text-accent mt-6" href="/">Войти снова</a>
+ </div>
+</main>
+</template>

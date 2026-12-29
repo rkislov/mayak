@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rkislov/mayak/internal/webauth"
 	"github.com/rkislov/mayak/web"
 )
 
@@ -26,7 +27,7 @@ func (s *Screen) View(password string) http.Handler {
 }
 
 func (s *Screen) Handler(password, control string) http.Handler {
-	assets := web.Desktop()
+	next := s.authorized()
 	operator := sha256.Sum256([]byte(control))
 	enabled := control != "" && control != password
 	expected := sha256.Sum256([]byte(password))
@@ -35,7 +36,7 @@ func (s *Screen) Handler(password, control string) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		w.Header().Set("X-Frame-Options", "DENY")
-		if (r.Method != "GET" && r.URL.Path != "/input") || r.TLS == nil {
+		if r.TLS == nil || (r.Method != "GET" && r.URL.Path != "/input") {
 			http.NotFound(w, r)
 			return
 		}
@@ -45,6 +46,30 @@ func (s *Screen) Handler(password, control string) http.Handler {
 		if !canControl && (!ok || user != "mayak" || !configured || subtle.ConstantTimeCompare(got[:], expected[:]) != 1) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="Mayak", charset="UTF-8"`)
 			http.Error(w, "Authentication required", 401)
+			return
+		}
+		next(w, r, canControl)
+	})
+}
+
+// Kerberos has no Basic path, including for the stream and input API.
+func (s *Screen) Kerberos(auth *webauth.Service) http.Handler {
+	next := s.authorized()
+	return auth.Protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := webauth.Current(r)
+		if !ok {
+			w.WriteHeader(403)
+			return
+		}
+		next(w, r, id.Operator)
+	}))
+}
+
+func (s *Screen) authorized() func(http.ResponseWriter, *http.Request, bool) {
+	assets := web.Desktop()
+	return func(w http.ResponseWriter, r *http.Request, canControl bool) {
+		if r.Method != "GET" && r.URL.Path != "/input" {
+			http.NotFound(w, r)
 			return
 		}
 		switch r.URL.Path {
@@ -64,7 +89,7 @@ func (s *Screen) Handler(password, control string) http.Handler {
 			return
 		}
 		if r.URL.Path != "/screen" {
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 			assets.ServeHTTP(w, r)
 			return
 		}
@@ -102,5 +127,5 @@ func (s *Screen) Handler(password, control string) http.Handler {
 				controller.SetWriteDeadline(time.Time{})
 			}
 		}
-	})
+	}
 }

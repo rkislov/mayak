@@ -1,28 +1,55 @@
-// Package web embeds the standalone design preview.
+// Package web serves the overview and desktop from embedded assets.
 package web
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"fmt"
+	"html/template"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/rkislov/mayak/internal/webauth"
 )
 
-//go:embed index.html mayak.css theme.js desktop.html desktop.js
+//go:embed index.html account.html mayak.css theme.js desktop.html desktop.js
 var assets embed.FS
 
 func valid(theme string) bool {
 	return theme == "sea" || theme == "night" || theme == "sand"
 }
 
-// Preview receives a trusted profile from the local launcher. HTTP requests
-// cannot select someone else's profile.
+var account = template.Must(template.ParseFS(assets, "account.html"))
+
+func withAccount(r *http.Request, page string) string {
+	id, ok := webauth.Current(r)
+	if !ok {
+		return page
+	}
+	before, rest, _ := strings.Cut(page, "<!--account-->")
+	_, after, _ := strings.Cut(rest, "<!--/account-->")
+	var b bytes.Buffer
+	if err := account.Execute(&b, id); err != nil {
+		panic(err)
+	}
+	return before + b.String() + after
+}
+
+// Local demo profiles and authenticated identities have separate namespaces.
 func Preview(dir, profile string) http.Handler {
-	path := filepath.Join(dir, fmt.Sprintf("%x.theme", sha256.Sum256([]byte(profile))))
+	themePath := func(r *http.Request) string {
+		user := profile
+		base := dir
+		if id, ok := webauth.Current(r); ok {
+			user = id.Principal
+			base = filepath.Join(dir, "kerberos")
+		}
+		return filepath.Join(base, fmt.Sprintf("%x.theme", sha256.Sum256([]byte(user))))
+	}
 	page, _ := assets.ReadFile("index.html")
 	mux := http.NewServeMux()
 	for _, file := range []string{"mayak.css", "theme.js"} {
@@ -30,7 +57,7 @@ func Preview(dir, profile string) http.Handler {
 	}
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		theme, err := os.ReadFile(path)
+		theme, err := os.ReadFile(themePath(r))
 		if err != nil && !os.IsNotExist(err) {
 			http.Error(w, "Ошибка чтения настроек", 500)
 			return
@@ -42,7 +69,7 @@ func Preview(dir, profile string) http.Handler {
 			html = strings.Replace(html, id, id+" checked", 1)
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		io.WriteString(w, html)
+		io.WriteString(w, withAccount(r, html))
 	})
 	mux.HandleFunc("PUT /theme", func(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 5))
@@ -50,7 +77,7 @@ func Preview(dir, profile string) http.Handler {
 			http.Error(w, "Неизвестная тема", 400)
 			return
 		}
-		if err := save(path, data); err != nil {
+		if err := save(themePath(r), data); err != nil {
 			http.Error(w, "Ошибка сохранения настроек", 500)
 			return
 		}
@@ -83,7 +110,11 @@ func save(path string, data []byte) error {
 // Desktop serves only the fixed viewer assets. Authentication is applied by the caller.
 func Desktop() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, assets, "desktop.html") })
+	page, _ := assets.ReadFile("desktop.html")
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		io.WriteString(w, withAccount(r, string(page)))
+	})
 	for _, file := range []string{"mayak.css", "theme.js", "desktop.js"} {
 		mux.Handle("GET /"+file, http.FileServerFS(assets))
 	}
