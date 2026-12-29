@@ -5,7 +5,7 @@ import (
 	"crypto/x509"
 	"flag"
 	"fmt"
-	"github.com/rkislov/tower/internal/gateway"
+	"github.com/rkislov/mayak/internal/gateway"
 	"log"
 	"os"
 	"os/signal"
@@ -16,7 +16,7 @@ func main() {
 	ca := flag.String("ca", "", "PEM-файл доверенных CA стенда вместо системного хранилища")
 	flag.Parse()
 	if flag.NArg() != 2 {
-		log.Fatal("towerctl [-ca ca.pem] rdp|spice host:port")
+		log.Fatal("mayakctl [-ca ca.pem] rdp|spice host:port")
 	}
 	var roots *x509.CertPool
 	if *ca != "" {

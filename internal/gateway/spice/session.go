@@ -1,6 +1,7 @@
 package spice
 
 import (
+	"context"
 	"errors"
 	"io"
 	"sync"
@@ -57,4 +58,21 @@ func (s *Session) Close() error {
 		err = errors.Join(err, c.Close())
 	}
 	return err
+}
+
+// Serve runs the authenticated MAIN reader. Losing MAIN or revoking the
+// context terminates all attached transports, including a blocked MAIN read.
+func Serve(ctx context.Context, b Binding, main io.ReadCloser, readMain func(*Session, io.Reader) error) error {
+	s, err := NewSession(b, main)
+	if err != nil {
+		return err
+	}
+	closed := make(chan error, 1)
+	stop := context.AfterFunc(ctx, func() { closed <- s.Close() })
+	defer s.Close()
+	err = readMain(s, main)
+	if !stop() {
+		return errors.Join(ctx.Err(), <-closed)
+	}
+	return errors.Join(err, s.Close())
 }

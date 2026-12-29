@@ -1,3 +1,3 @@
-module github.com/rkislov/tower
+module github.com/rkislov/mayak
 
 go 1.25.0

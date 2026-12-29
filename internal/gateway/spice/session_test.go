@@ -1,8 +1,13 @@
 package spice
 
 import (
+	"context"
+	"errors"
+	"io"
+	"net"
 	"sync"
 	"testing"
+	"time"
 )
 
 type socket struct{ closed int }
@@ -36,5 +41,47 @@ func TestSession(t *testing.T) {
 	wg.Wait()
 	if s.Attach(b, Display, 0, &display) == nil || main.closed != 1 || display.closed != 1 || inputs.closed != 1 || cursor.closed != 1 {
 		t.Fatal("revocation")
+	}
+}
+
+func TestServe(t *testing.T) {
+	for _, mode := range []string{"disconnect", "revoke"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			main, peer := net.Pipe()
+			defer peer.Close()
+			display, viewer := net.Pipe()
+			defer viewer.Close()
+			viewer.SetReadDeadline(time.Now().Add(2 * time.Second))
+			b := Binding{"a", "b", "c", 1}
+			done := make(chan error, 1)
+			ready := make(chan struct{})
+			go func() {
+				done <- Serve(ctx, b, main, func(s *Session, r io.Reader) error {
+					err := s.Attach(b, Display, 0, display)
+					close(ready)
+					if err != nil {
+						return err
+					}
+					_, err = r.Read(make([]byte, 1))
+					return err
+				})
+			}()
+			<-ready
+			want := io.EOF
+			if mode == "disconnect" {
+				peer.Close()
+			} else {
+				cancel()
+				want = context.Canceled
+			}
+			if _, err := viewer.Read(make([]byte, 1)); err != io.EOF {
+				t.Fatalf("display: %v", err)
+			}
+			if err := <-done; !errors.Is(err, want) {
+				t.Fatal(err)
+			}
+		})
 	}
 }

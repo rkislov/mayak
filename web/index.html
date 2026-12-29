@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tower · Обзор</title>
-<link rel="stylesheet" href="tower.css">
+<title>Маяк · Обзор</title>
+<link rel="stylesheet" href="mayak.css">
 <body class="min-h-screen">
 <svg class="absolute size-0" xmlns="http://www.w3.org/2000/svg"><defs>
 <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
@@ -12,7 +12,7 @@
 <div class="mx-auto max-w-6xl px-4 sm:px-8 pb-10">
 <header class="flex flex-wrap items-center justify-between gap-5 py-7">
 <div class="flex items-center gap-2 text-3xl font-bold tracking-tight">
-<svg class="text-accent" width="36" height="38" viewBox="0 0 36 38" fill="currentColor"><path d="M1 8 18 0l17 8-17 8zM3 14l12 6v17l-7-4V23l-5-3zm30 0-12 6v17l7-4V23l5-3z"/></svg>Tower</div>
+<svg class="text-accent" width="36" height="38" viewBox="0 0 36 38" fill="currentColor"><path d="M18 1 8 8h20zM1 8l8 3v4l-8 3zm34 0-8 3v4l8 3zM11 10h14v7H11zm4 1v5h6v-5zM8 19h20v3H8zm5 4h10l3 11H10zm4 2v5h2v-5zM6 35h24v3H6z" fill-rule="evenodd"/></svg>Маяк</div>
 <fieldset class="tile order-last md:order-none flex flex-1 md:flex-none justify-evenly p-1">
 <legend class="sr-only">Цветовая гамма</legend>
 <label class="choice"><input class="sr-only" type="radio" name="theme" id="sea" checked><i class="bg-[#00877d]"></i>Фьорд</label>
@@ -21,6 +21,7 @@
 </fieldset>
 <div class="flex items-center gap-3"><span class="hidden lg:block text-sm text-muted">Администратор</span><span class="tile size-11 flex items-center justify-center text-accent font-bold">РК</span></div>
 </header>
+<p id="theme-status" role="status"></p><script defer src="theme.js"></script>
 <main class="grid gap-5">
 <section class="hero tile relative isolate overflow-hidden text-white p-7 sm:p-10">
 <svg class="absolute -z-10 bottom-0 right-0 h-full w-auto opacity-20 lg:opacity-100" viewBox="0 0 580 220" aria-hidden="true">

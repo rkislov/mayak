@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rkislov/tower/internal/gateway"
+	"github.com/rkislov/mayak/internal/gateway"
 )
 
 func TestProbe(t *testing.T) {

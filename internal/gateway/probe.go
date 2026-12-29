@@ -9,8 +9,8 @@ import (
 	"net"
 	"time"
 
-	"github.com/rkislov/tower/internal/gateway/rdp"
-	"github.com/rkislov/tower/internal/gateway/spice"
+	"github.com/rkislov/mayak/internal/gateway/rdp"
+	"github.com/rkislov/mayak/internal/gateway/spice"
 )
 
 // Probe checks one explicitly specified lab target without sending credentials.
