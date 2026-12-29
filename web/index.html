@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tower · Обзор</title>
+<link rel="stylesheet" href="tower.css">
+<body class="min-h-screen">
+<svg class="absolute size-0" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+<symbol id="box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></symbol>
+<symbol id="pulse" viewBox="0 0 24 24"><path d="M1 12h6l3-9 4 18 3-9h6"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12l3 3 5-6"/></symbol>
+</defs></svg>
+<div class="mx-auto max-w-6xl px-4 sm:px-8 pb-10">
+<header class="flex flex-wrap items-center justify-between gap-5 py-7">
+<div class="flex items-center gap-2 text-3xl font-bold tracking-tight">
+<svg class="text-accent" width="36" height="38" viewBox="0 0 36 38" fill="currentColor"><path d="M1 8 18 0l17 8-17 8zM3 14l12 6v17l-7-4V23l-5-3zm30 0-12 6v17l7-4V23l5-3z"/></svg>Tower</div>
+<fieldset class="tile order-last md:order-none flex flex-1 md:flex-none justify-evenly p-1">
+<legend class="sr-only">Цветовая гамма</legend>
+<label class="choice"><input class="sr-only" type="radio" name="theme" id="sea" checked><i class="bg-[#00877d]"></i>Фьорд</label>
+<label class="choice"><input class="sr-only" type="radio" name="theme" id="night"><i class="bg-[#9473ed]"></i>Сумерки</label>
+<label class="choice"><input class="sr-only" type="radio" name="theme" id="sand"><i class="bg-[#d26746]"></i>Дюна</label>
+</fieldset>
+<div class="flex items-center gap-3"><span class="hidden lg:block text-sm text-muted">Администратор</span><span class="tile size-11 flex items-center justify-center text-accent font-bold">РК</span></div>
+</header>
+<main class="grid gap-5">
+<section class="hero tile relative isolate overflow-hidden text-white p-7 sm:p-10">
+<svg class="absolute -z-10 bottom-0 right-0 h-full w-auto opacity-20 lg:opacity-100" viewBox="0 0 580 220" aria-hidden="true">
+<defs>
+<linearGradient id="fade"><stop stop-color="var(--sky)"/><stop offset="1" stop-color="var(--sky)" stop-opacity="0"/></linearGradient>
+<linearGradient id="beam"><stop stop-color="var(--sun)" stop-opacity="0"/><stop offset="1" stop-color="var(--sun)" stop-opacity=".85"/></linearGradient>
+<path id="pine" d="M0 0l-7 16h3l-7 14h5l-9 16h30l-9-16h5L4 16h3Z"/>
+</defs>
+<circle cx="412" cy="106" r="95" fill="var(--glow)" opacity=".15"/>
+<circle cx="412" cy="106" r="74" fill="var(--glow)" opacity=".25"/>
+<circle cx="412" cy="106" r="54" fill="var(--sun)"/>
+<path fill="var(--glow)" d="M0 179 110 133 152 140 242 86 315 142 359 118 415 164 509 89 580 112V220H0Z"/>
+<path fill="var(--ridge)" d="M0 170 142 105 232 166 321 129 403 182 580 102V220H0Z"/>
+<path fill="var(--sky)" opacity=".6" d="M0 121 184 169 245 154 339 194 510 135 580 173V220H0Z"/>
+<path fill="url(#beam)" d="M76 8 383 73v9L76 111Z"/>
+<g fill="var(--sky)">
+<path d="M374 68 391 55 409 68zM389 48h3v10h-3zM370 86h43v5h-43zM378 70h27v16h-27zM380 92h23l6 78h-36z"/>
+<path fill="var(--sun)" d="M381 72h5v11h-5zm8 0h5v11h-5zm8 0h5v11h-5zm-10 34h4v11h-4zm0 24h4v11h-4z"/>
+<path d="M0 155 108 163 234 210 323 170 389 148 463 167 580 137V220H0Z"/>
+<use href="#pine" x="337" y="132"/><use href="#pine" x="353" y="116"/><use href="#pine" x="441" y="127"/><use href="#pine" x="464" y="136"/><use href="#pine" x="542" y="108"/>
+</g>
+<path fill="#081826" opacity=".48" d="M104 220 260 195 331 204 476 177 580 150V220Z"/>
+<path fill="url(#fade)" d="M0 0h300v220H0z"/>
+</svg>
+<p class="text-xs font-bold tracking-[.18em] uppercase flex gap-2 items-center"><span class="size-2 rounded-full bg-[var(--glow)]"></span>Демо · Контроль доступа</p>
+<h1 class="text-3xl sm:text-4xl font-semibold tracking-tight mt-6">Обзор сеансов</h1>
+<p class="mt-2 text-sm sm:text-base">Два подключения под наблюдением</p>
+</section>
+<section class="grid md:grid-cols-3 gap-4" aria-label="Сводка">
+<article class="tile flex items-center gap-4 p-5"><div class="icon"><svg class="size-6 fill-none stroke-current stroke-[1.7]"><use href="#pulse"/></svg></div><h2 class="text-sm text-muted font-medium">Активные сеансы</h2><strong class="text-3xl ml-auto">2</strong></article>
+<article class="tile flex items-center gap-4 p-5"><div class="icon"><svg class="size-6 fill-none stroke-current stroke-[1.7]"><use href="#box"/></svg></div><h2 class="text-sm text-muted font-medium">Доступные узлы</h2><strong class="text-3xl ml-auto">16</strong></article>
+<article class="tile flex items-center gap-4 p-5"><div class="icon"><svg class="size-6 fill-none stroke-current stroke-[1.7]"><use href="#check"/></svg></div><h2 class="text-sm text-muted font-medium">Записи за сутки</h2><strong class="text-3xl ml-auto">38</strong></article>
+<section class="tile md:col-span-3 px-5 sm:px-7 py-2"><h2 class="text-xl font-semibold py-5">Активные сеансы</h2>
+<details class="border-t border-line"><summary class="flex gap-3 sm:gap-5 items-center py-5">
+ <span class="icon max-sm:hidden"><svg class="size-6 fill-none stroke-current stroke-[1.7]"><use href="#screen"/></svg></span>
+ <span class="flex-1 font-semibold">win-fin-01<small class="block text-muted font-normal">RDP</small></span>
+ <span class="hidden sm:block flex-1 text-sm">Анна Волкова</span>
+ <span class="hidden md:block flex-1 text-muted tabular-nums text-sm">00:42:18</span>
+ <span class="bg-soft text-accent rounded-full text-xs font-semibold px-3 py-1.5">● В сети</span>
+ <svg class="arrow size-5 text-muted fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></summary>
+ <p class="pb-5 text-sm text-muted">Windows · Рабочий стол · Анна Волкова · 00:42:18 · Запись включена</p></details>
+<details class="border-t border-line"><summary class="flex gap-3 sm:gap-5 items-center py-5">
+ <span class="icon max-sm:hidden"><svg class="size-6 fill-none stroke-current stroke-[1.7]"><use href="#box"/></svg></span>
+ <span class="flex-1 font-semibold">vm-lab-03<small class="block text-muted font-normal">SPICE</small></span>
+ <span class="hidden sm:block flex-1 text-sm">Илья Орлов</span>
+ <span class="hidden md:block flex-1 text-muted tabular-nums text-sm">00:08:54</span>
+ <span class="bg-soft text-accent rounded-full text-xs font-semibold px-3 py-1.5">● В сети</span>
+ <svg class="arrow size-5 text-muted fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></summary>
+ <p class="pb-5 text-sm text-muted">Linux · Консоль ВМ · Илья Орлов · 00:08:54 · Запись включена</p></details>
+</section></section></main><footer class="text-center text-sm text-muted mt-6">Демонстрационные данные · Выберите сеанс, чтобы увидеть подробности</footer></div></body></html>
