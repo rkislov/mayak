@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Маяк · Рабочий стол</title>
+<link rel="stylesheet" href="mayak.css">
+<body data-local-theme class="min-h-screen">
+<div class="mx-auto max-w-6xl px-4 sm:px-8 pb-10">
+<header class="flex flex-wrap items-center justify-between gap-5 py-7">
+<div class="flex items-center gap-2 text-3xl font-bold tracking-tight">
+<svg class="text-accent" width="36" height="38" viewBox="0 0 36 38" fill="currentColor"><path d="M18 1 8 8h20zM1 8l8 3v4l-8 3zm34 0-8 3v4l8 3zM11 10h14v7H11zm4 1v5h6v-5zM8 19h20v3H8zm5 4h10l3 11H10zm4 2v5h2v-5zM6 35h24v3H6z" fill-rule="evenodd"/></svg>Маяк</div>
+<fieldset class="tile order-last md:order-none flex flex-1 md:flex-none justify-evenly p-1">
+<legend class="sr-only">Цветовая гамма</legend>
+<label class="choice"><input class="sr-only" type="radio" name="theme" id="sea" checked><i class="bg-[#00877d]"></i>Фьорд</label>
+<label class="choice"><input class="sr-only" type="radio" name="theme" id="night"><i class="bg-[#9473ed]"></i>Сумерки</label>
+<label class="choice"><input class="sr-only" type="radio" name="theme" id="sand"><i class="bg-[#d26746]"></i>Дюна</label>
+</fieldset>
+<button id="expand" class="tile choice text-accent">Во весь экран</button>
+</header>
+<p id="theme-status" role="status"></p>
+<main class="tile p-4">
+<div class="flex items-center justify-between gap-3 flex-wrap mb-4">
+<h1 class="text-xl font-semibold">Рабочий стол</h1>
+<span id="mode" role="status" class="bg-soft text-accent px-3 py-1.5 rounded-full text-sm">Только просмотр</span>
+</div>
+<img id="desktop" draggable="false" class="block focus-visible:outline-2 focus-visible:outline-accent mx-auto w-full max-h-[75vh] object-contain rounded-xl bg-black fullscreen:max-h-screen" src="/screen" alt="Удалённый рабочий стол">
+</main></div>
+<script src="/theme.js"></script><script src="/desktop.js"></script>
+</body></html>

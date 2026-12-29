@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
 @source "./index.html";
+@source "./desktop.html";
 @theme inline {
  --color-ink:var(--ink);
  --color-muted:var(--muted);

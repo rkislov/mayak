@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-//go:embed index.html mayak.css theme.js
+//go:embed index.html mayak.css theme.js desktop.html desktop.js
 var assets embed.FS
 
 func valid(theme string) bool {
@@ -78,4 +78,14 @@ func save(path string, data []byte) error {
 		return closeErr
 	}
 	return os.Rename(f.Name(), path)
+}
+
+// Desktop serves only the fixed viewer assets. Authentication is applied by the caller.
+func Desktop() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, assets, "desktop.html") })
+	for _, file := range []string{"mayak.css", "theme.js", "desktop.js"} {
+		mux.Handle("GET /"+file, http.FileServerFS(assets))
+	}
+	return mux
 }
