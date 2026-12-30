@@ -2,6 +2,7 @@ package ad
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -39,6 +40,7 @@ type Desktop struct {
 	Scope
 	Name    string `json:"name"`
 	Control bool   `json:"control"`
+	Port    int    `json:"port,omitempty"`
 }
 
 // Key binds stored rights to the actual desktop and target identity, not
@@ -48,6 +50,7 @@ func (s Scope) Key() string {
 }
 
 type catalog struct {
+	Publisher   *Publisher   `json:"publisher,omitempty"`
 	StateDir    string       `json:"state_dir"`
 	Connections []connection `json:"connections"`
 	Desktops    []Desktop    `json:"desktops"`
@@ -105,7 +108,9 @@ var ErrConflict = errors.New("настройки уже изменены в др
 var ErrBusy = errors.New("идёт сверка AD. Повторите через несколько секунд")
 
 type Manager struct {
-	cat catalog
+	cat          catalog
+	box          cipher.AEAD
+	publications map[string]publication
 	// Serialize LDAP and persistence, never block serving current decisions
 	// behind a slow network call. All published maps are immutable.
 	work    sync.Mutex
@@ -138,8 +143,8 @@ func OpenManager(path, realm string) (*Manager, error) {
 }
 
 func newManager(c catalog, realm string) (*Manager, error) {
-	if !filepath.IsAbs(c.StateDir) || len(c.Connections) == 0 || len(c.Desktops) == 0 {
-		return nil, errors.New("задайте state_dir, connections и desktops для управления AD")
+	if !filepath.IsAbs(c.StateDir) || len(c.Connections) == 0 || (len(c.Desktops) == 0 && c.Publisher == nil) {
+		return nil, errors.New("задайте state_dir, connections и desktops или publisher для управления AD")
 	}
 	if err := os.MkdirAll(c.StateDir, 0700); err != nil {
 		return nil, err
@@ -161,7 +166,7 @@ func newManager(c catalog, realm string) (*Manager, error) {
 		host, port, err := net.SplitHostPort(d.Target)
 		n, portErr := strconv.ParseUint(port, 10, 16)
 		_, dup := m.state.Desktops[d.Key()]
-		if err != nil || host == "" || portErr != nil || n == 0 || strings.TrimSpace(d.Name) == "" || dup || strings.Contains(d.Target+d.Domain+d.User, "/") ||
+		if err != nil || host == "" || portErr != nil || n == 0 || d.Port < 0 || d.Port > 65535 || strings.TrimSpace(d.Name) == "" || dup || strings.Contains(d.Target+d.Domain+d.User, "/") ||
 			!(d.Protocol == "rdp" && d.User != "" || d.Protocol == "spice" && d.User == "" && d.Domain == "") {
 			return nil, errors.New("укажите уникальные рабочие столы RDP с пользователем или SPICE без пользователя")
 		}
@@ -175,16 +180,19 @@ func newManager(c catalog, realm string) (*Manager, error) {
 		}
 		return s.fetchGraph(ctx)
 	}
-	var saved Settings
+	var saved stored
 	if err := loadJSON(m.path(), &saved); errors.Is(err, os.ErrNotExist) {
-		saved = Settings{Endpoint: m.state.Connections[0], Revision: "initial", Seconds: 60, Rules: make(map[string]map[string]string)}
+		saved.Settings = Settings{Endpoint: m.state.Connections[0], Revision: "initial", Seconds: 60, Rules: make(map[string]map[string]string)}
 	} else if err != nil {
 		return nil, err
 	}
-	if _, err := m.validate(saved); err != nil {
+	if err := m.restore(saved.Publications); err != nil {
 		return nil, err
 	}
-	m.state.Settings = saved
+	if _, err := m.validate(saved.Settings, m.state.Desktops); err != nil {
+		return nil, err
+	}
+	m.state.Settings = saved.Settings
 	return m, nil
 }
 
@@ -211,7 +219,7 @@ func (m *Manager) stale(now time.Time) bool {
 	return cfg.Enabled && now.Sub(m.state.Snapshot.Synced) > time.Duration(cfg.Seconds+25)*time.Second
 }
 
-func (m *Manager) validate(s Settings) (connection, error) {
+func (m *Manager) validate(s Settings, desktops map[string]Desktop) (connection, error) {
 	if s.Seconds < 5 || s.Seconds > 900 || s.Rules == nil || s.Revision == "" {
 		return connection{}, errors.New("укажите период от 5 до 900 секунд и правила доступа")
 	}
@@ -220,7 +228,7 @@ func (m *Manager) validate(s Settings) (connection, error) {
 		return connection{}, errors.New("выберите доверенное подключение AD")
 	}
 	for key, rules := range s.Rules {
-		d, ok := m.state.Desktops[key]
+		d, ok := desktops[key]
 		if !ok || rules == nil {
 			return connection{}, errors.New("неизвестный рабочий стол или неверный список правил")
 		}
@@ -233,8 +241,8 @@ func (m *Manager) validate(s Settings) (connection, error) {
 	return m.cat.Connections[idx], nil
 }
 
-func (m *Manager) evaluate(ctx context.Context, s Settings) (Snapshot, error) {
-	conn, err := m.validate(s)
+func (m *Manager) evaluate(ctx context.Context, s Settings, desktops map[string]Desktop) (Snapshot, error) {
+	conn, err := m.validate(s, desktops)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -250,14 +258,14 @@ func (m *Manager) evaluate(ctx context.Context, s Settings) (Snapshot, error) {
 		result.Groups = append(result.Groups, Group{id, name})
 	}
 	slices.SortFunc(result.Groups, func(a, b Group) int { return strings.Compare(a.Name, b.Name) })
-	for key := range m.state.Desktops {
+	for key := range desktops {
 		roles := make(map[string]bool)
 		for id, role := range s.Rules[key] {
 			roles[id] = role == "control"
 		}
 		grants, err := g.resolve(m.state.Realm, roles, result.Synced)
 		if err != nil {
-			return Snapshot{}, fmt.Errorf("%s — %w", m.state.Desktops[key].Name, err)
+			return Snapshot{}, fmt.Errorf("%s — %w", desktops[key].Name, err)
 		}
 		var counts Counts
 		for _, grant := range grants {
@@ -282,7 +290,7 @@ func (m *Manager) Preview(ctx context.Context, s Settings) (Snapshot, error) {
 	if s.Revision != m.state.Settings.Revision {
 		return Snapshot{}, ErrConflict
 	}
-	return m.evaluate(ctx, s)
+	return m.evaluate(ctx, s, m.state.Desktops)
 }
 
 func (m *Manager) Save(ctx context.Context, s Settings) error {
@@ -293,12 +301,17 @@ func (m *Manager) Save(ctx context.Context, s Settings) error {
 	if s.Revision != m.state.Settings.Revision {
 		return ErrConflict
 	}
+	return m.commit(ctx, s, m.state.Desktops, m.publications)
+}
+
+// Call with work held. Persist rules and connection versions as one transaction.
+func (m *Manager) commit(ctx context.Context, s Settings, desktops map[string]Desktop, pubs map[string]publication) error {
 	var result Snapshot
 	var err error
 	if s.Enabled {
-		result, err = m.evaluate(ctx, s)
+		result, err = m.evaluate(ctx, s, desktops)
 	} else {
-		_, err = m.validate(s)
+		_, err = m.validate(s, desktops)
 	}
 	if err != nil {
 		return err
@@ -307,11 +320,13 @@ func (m *Manager) Save(ctx context.Context, s Settings) error {
 		return err
 	}
 	s.Revision = rand.Text()
-	if err = m.persist(s); err != nil {
+	if err = m.persist(stored{s, pubs}); err != nil {
 		return errors.New("не удалось сохранить настройки AD на сервере")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.state.Desktops = desktops
+	m.publications = pubs
 	m.state.Settings = s.clone()
 	m.state.Snapshot = result
 	m.state.Error = ""
@@ -319,7 +334,7 @@ func (m *Manager) Save(ctx context.Context, s Settings) error {
 	return nil
 }
 
-func (m *Manager) persist(s Settings) error {
+func (m *Manager) persist(s stored) error {
 	f, err := os.CreateTemp(m.cat.StateDir, ".ad-*")
 	if err != nil {
 		return err
@@ -352,7 +367,7 @@ func (m *Manager) refresh(ctx context.Context) error {
 	if !s.Enabled {
 		return errors.New("включите синхронизацию и сохраните настройки")
 	}
-	result, err := m.evaluate(ctx, s)
+	result, err := m.evaluate(ctx, s, m.state.Desktops)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.attempt = time.Now()

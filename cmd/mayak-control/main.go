@@ -1,4 +1,4 @@
-// Command mayak-control serves the overview with demo data and optional AD SSO.
+// Command mayak-control serves the desktop portal, AD administration and local demo.
 package main
 
 import (
@@ -9,8 +9,10 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/rkislov/mayak/internal/ad"
@@ -60,12 +62,23 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		if err = manager.Start(context.Background()); err != nil {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err = manager.CheckPort(*port); err != nil {
 			log.Fatal(err)
 		}
-		srv.Handler = web.WithDirectory(srv.Handler, manager)
+		if err = manager.Start(ctx); err != nil {
+			log.Fatal(err)
+		}
+		sso.Directory = manager
+		broker := &ad.Broker{Directory: manager, TLS: ad.WebTLS{Cert: *cert, Key: *key, SPN: auth.SPN, Keytab: auth.Keytab}}
+		defer broker.Close()
+		context.AfterFunc(ctx, func() { srv.Close() })
+		srv.Handler = web.WithDirectory(srv.Handler, broker)
 	}
 	srv.Handler = sso.Protect(srv.Handler)
-	log.Printf("Обзор сеансов https://%s/ · Kerberos", sso.Host)
-	log.Fatal(srv.ListenAndServeTLS("", ""))
+	log.Printf("Маяк https://%s/ · Kerberos", sso.Host)
+	if err := srv.ListenAndServeTLS("", ""); err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
 }

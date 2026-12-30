@@ -16,7 +16,7 @@ import (
 	"github.com/rkislov/mayak/internal/webauth"
 )
 
-//go:embed index.html account.html mayak.css theme.js desktop.html desktop.js directory.html directory.js
+//go:embed index.html account.html mayak.css theme.js desktop.html desktop.js directory.html directory.js portal.html portal.js connections.html connections.js
 var assets embed.FS
 
 func valid(theme string) bool {
@@ -63,10 +63,21 @@ func Preview(dir, profile string) http.Handler {
 			return
 		}
 		html := string(page)
-		if r.URL.Path == "/directory" {
-			fragment, _ := assets.ReadFile("directory.html")
+		id, _ := webauth.Current(r)
+		if id.Managed {
+			file, title := "portal.html", "Мои рабочие столы"
+			switch r.URL.Path {
+			case "/directory":
+				file, title = "directory.html", "Active Directory"
+			case "/connections":
+				file, title = "connections.html", "Подключения"
+			}
+			fragment, _ := assets.ReadFile(file)
 			head, _, _ := strings.Cut(html, "<!--overview-->")
-			html = strings.Replace(head, "Маяк · Обзор", "Маяк · Active Directory", 1) + string(fragment)
+			html = strings.Replace(head, "Маяк · Обзор", "Маяк · "+title, 1) + string(fragment)
+			if id.Admin {
+				html = strings.Replace(html, "<!--manage-->", `<a class="choice ad-primary" id="manage" href="/connections">Подключения →</a>`, 1)
+			}
 		}
 		if valid(string(theme)) {
 			html = strings.Replace(html, `id="sea" checked`, `id="sea"`, 1)
@@ -77,13 +88,15 @@ func Preview(dir, profile string) http.Handler {
 		io.WriteString(w, withAccount(r, html))
 	}
 	mux.HandleFunc("GET /{$}", render)
-	mux.HandleFunc("GET /directory", func(w http.ResponseWriter, r *http.Request) {
+	adminPage := func(w http.ResponseWriter, r *http.Request) {
 		if !admin(r) {
 			http.NotFound(w, r)
 			return
 		}
 		render(w, r)
-	})
+	}
+	mux.HandleFunc("GET /directory", adminPage)
+	mux.HandleFunc("GET /connections", adminPage)
 	mux.HandleFunc("PUT /theme", func(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 5))
 		if err != nil || !valid(string(data)) {

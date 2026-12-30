@@ -15,8 +15,10 @@ import (
 
 type Identity struct {
 	Principal string
+	Visitor   ad.Visitor
 	Operator  bool
 	Admin     bool
+	Managed   bool
 	ObjectID  string
 	Synced    time.Time
 	done      <-chan struct{}
@@ -49,6 +51,7 @@ type session struct {
 
 type Service struct {
 	Host        string
+	Directory   *ad.Manager
 	roles       map[string]bool
 	admins      map[string]bool
 	grants      map[string]ad.Grant
@@ -77,6 +80,11 @@ func (s *Service) start(w http.ResponseWriter, t ticket) *session {
 		return nil
 	}
 	operator, allowed := s.roles[t.principal]
+	visitor := ad.Visitor{Principal: t.principal, Authenticated: t.authenticated}
+	if s.Directory != nil {
+		_, visitor.ObjectID = s.Directory.Cards(visitor)
+		allowed = allowed || visitor.ObjectID != ""
+	}
 	grant := ad.Grant{Operator: operator}
 	ttl := min(t.lifetime, 15*time.Minute)
 	if s.grants != nil {
@@ -98,7 +106,7 @@ func (s *Service) start(w http.ResponseWriter, t ticket) *session {
 	}
 	token := rand.Text()
 	ctx, cancel := context.WithTimeout(context.Background(), ttl)
-	id := Identity{Principal: t.principal, Admin: s.admins[t.principal], Operator: grant.Operator, ObjectID: grant.ID, done: ctx.Done()}
+	id := Identity{Managed: s.Directory != nil, Visitor: visitor, Principal: t.principal, Admin: s.admins[t.principal], Operator: grant.Operator, ObjectID: grant.ID, done: ctx.Done()}
 	v := &session{user: id, ctx: ctx, cancel: cancel, expires: grant.Expires}
 	s.sessions[token] = v
 	context.AfterFunc(ctx, func() {

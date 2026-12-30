@@ -1,0 +1,57 @@
+<main id="portal" class="grid gap-5">
+ <div class="flex flex-wrap gap-4 items-center justify-between">
+  <div>
+   <h1 class="text-3xl tracking-tight font-semibold">Мои рабочие столы</h1>
+   <p class="text-sm text-muted mt-2" id="summary" role="status">Загружаем доступные подключения…</p>
+  </div>
+  <!--manage-->
+ </div>
+ <div class="tile p-3 flex flex-wrap gap-3 justify-between items-center" id="filters" hidden>
+  <div class="flex items-center bg-soft rounded-2xl p-1" role="group" aria-label="Протокол">
+   <button class="filter" data-filter="" aria-pressed="true">Все</button>
+   <button class="filter" data-filter="rdp" aria-pressed="false">RDP</button>
+   <button class="filter" data-filter="spice" aria-pressed="false">SPICE</button>
+  </div>
+  <input id="find-desktop" type="search" class="ad-field sm:max-w-xs" placeholder="Найти рабочий стол" aria-label="Поиск по названию">
+ </div>
+ <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5" id="desktops"></div>
+ <div class="tile p-10 text-center" id="empty" hidden>
+  <svg class="size-12 fill-none stroke-current stroke-[1.4] text-accent mx-auto" viewBox="0 0 24 24"><use href="#screen"/></svg>
+  <h2 class="text-lg mt-4 font-semibold" id="empty-title"></h2>
+  <p id="empty-text" class="mt-1 text-sm text-muted"></p>
+ </div>
+ <p role="alert" id="launch-error" class="text-sm font-medium"></p>
+ <template id="card">
+  <article class="tile p-3 grid gap-4">
+   <div class="hero relative overflow-hidden rounded-2xl h-32">
+    <svg data-art="rdp" viewBox="0 0 340 128" preserveAspectRatio="xMidYMid slice" class="absolute inset-0 w-full h-full" aria-hidden="true">
+     <circle cx="267" cy="51" r="22" fill="var(--sun)"/>
+     <path d="M0 81 72 56 103 72 168 39 230 86 305 51 340 64V130H0Z" fill="var(--sky)" opacity=".72"/>
+     <path d="M0 108 88 71 148 101 225 66 284 92 340 76V130H0Z" fill="var(--ridge)"/>
+     <path d="M0 123 113 95 208 117 314 84 340 99V130H0Z" fill="var(--sky)"/>
+    </svg>
+    <svg data-art="spice" viewBox="0 0 340 128" preserveAspectRatio="xMidYMid slice" class="absolute inset-0 w-full h-full" aria-hidden="true">
+     <circle cx="213" cy="58" r="26" fill="var(--sun)"/>
+     <path d="M0 94 82 73 164 93 231 75 295 82 340 68V128H0Z" fill="var(--sky)"/>
+     <path d="M0 106Q78 80 165 99T340 91V128H0Z" fill="var(--ridge)"/>
+     <path d="M279 34 315 47 340 65V16Z" fill="var(--sun)" opacity=".34"/>
+     <path d="M0 122Q135 132 223 97L259 88 267 41H282L289 85 340 106V128H0Z" fill="var(--sky)"/>
+     <path d="M262 41H287V37H284V27H287L275 17 262 27H265V37H262Z" fill="var(--sky)"/>
+     <rect x="269" y="28" width="11" height="9" rx="1" fill="var(--sun)"/>
+     <path d="M264 58H284L285 69H262Z" fill="var(--ridge)"/>
+    </svg>
+    <div class="absolute top-5 left-5 text-white">
+     <svg class="size-8 stroke-current stroke-[1.6] fill-none" viewBox="0 0 24 24"><use/></svg>
+     <p class="mt-2 text-sm font-bold tracking-widest"></p>
+    </div>
+   </div>
+   <div class="px-2">
+    <h2 class="text-xl font-semibold break-words"></h2>
+    <span class="inline-flex mt-2 rounded-full bg-soft text-accent text-xs font-medium px-3 py-1.5"></span>
+   </div>
+   <button class="choice ad-primary self-end">Подключиться</button>
+  </article>
+ </template>
+</main>
+<script defer src="/portal.js"></script>
+</div></body></html>

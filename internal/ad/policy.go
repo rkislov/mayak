@@ -65,9 +65,10 @@ func (m *Manager) servePolicy(w http.ResponseWriter, r *http.Request) {
 	key := q.Get("desktop")
 	m.mu.RLock()
 	state := m.state
+	instance := m.publications[key].Instance
 	stale := m.stale(time.Now())
 	m.mu.RUnlock()
-	if _, ok := state.Desktops[key]; !ok || q.Get("realm") != state.Realm {
+	if _, ok := state.Desktops[key]; !ok || q.Get("realm") != state.Realm || q.Get("instance") != instance {
 		w.WriteHeader(404)
 		return
 	}
@@ -84,6 +85,10 @@ func (m *Manager) servePolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func PolicyClient(socket string, scope Scope, realm string) (func() (Decision, error), error) {
+	return InstanceClient(socket, scope, realm, "")
+}
+
+func InstanceClient(socket string, scope Scope, realm, instance string) (func() (Decision, error), error) {
 	if !filepath.IsAbs(socket) || privateDir(filepath.Dir(socket)) != nil || scope.Protocol == "" || scope.Target == "" {
 		return nil, errors.New("укажите абсолютный путь к сокету AD в закрытом каталоге и рабочий стол")
 	}
@@ -97,6 +102,7 @@ func PolicyClient(socket string, scope Scope, realm string) (func() (Decision, e
 	}
 	q := req.URL.Query()
 	q.Set("realm", realm)
+	q.Set("instance", instance)
 	q.Set("desktop", scope.Key())
 	req.URL.RawQuery = q.Encode()
 	return func() (Decision, error) {

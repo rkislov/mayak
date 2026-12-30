@@ -33,6 +33,7 @@ import (
 
 	"github.com/rkislov/mayak/internal/ad"
 	"github.com/rkislov/mayak/internal/desktop"
+	"github.com/rkislov/mayak/internal/target"
 	"github.com/rkislov/mayak/internal/webauth"
 )
 
@@ -146,7 +147,7 @@ func main() {
 	if !ok || (requested != 0 && (protocol != "spice" || !*control)) {
 		log.Fatal("Для -spice-mouse нужны auto, либо absolute/relative с -control и SPICE")
 	}
-	host, realm, err := rdpTarget(protocol, *auth, host, *user, *domain)
+	host, realm, err := target.RDP(protocol, *auth, host, *user, *domain)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -175,6 +176,10 @@ func main() {
 	if protocol == "spice" && len(password) > 60 {
 		log.Fatal("Слишком длинный билет SPICE")
 	}
+	if webAuth.Instance != "" {
+		// The controller owns stdin for the entire lifetime of this viewer.
+		go func() { io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
+	}
 	var handler http.Handler
 	var url string
 	if webAuth.Enabled() {
@@ -184,6 +189,19 @@ func main() {
 			log.Fatal(err)
 		}
 		handler = screen.Kerberos(sso)
+		if webAuth.Instance != "" {
+			go func() {
+				last := time.Now()
+				for range time.Tick(time.Second) {
+					if sso.HasSessions() {
+						last = time.Now()
+					}
+					if time.Since(last) > 2*time.Minute {
+						os.Exit(0)
+					}
+				}
+			}()
+		}
 		url = "https://" + sso.Host + "/ · Kerberos"
 	} else {
 		viewer := line()
@@ -218,6 +236,13 @@ func main() {
 		case <-time.After(*frameTimeout):
 			log.Fatalf("Нет первого кадра за %s", *frameTimeout)
 		case <-ready:
+			if webAuth.Instance != "" {
+				pipe := os.NewFile(3, "ready")
+				if _, err := pipe.Write([]byte{1}); err != nil {
+					log.Fatal("Не удалось сообщить о готовности")
+				}
+				pipe.Close()
+			}
 			if url == "" {
 				url = fmt.Sprintf("https://%s/ · просмотр под именем mayak", listener.Addr())
 			}

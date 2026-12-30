@@ -1,7 +1,7 @@
 <main id="directory" class="grid gap-5">
  <div class="flex flex-wrap items-end justify-between gap-4">
   <div>
-   <a class="inline-flex items-center gap-1 text-sm font-medium text-accent" href="/"><svg class="size-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>Обзор сеансов</a>
+   <a class="inline-flex items-center gap-1 text-sm font-medium text-accent" href="/"><svg class="size-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>Мои рабочие столы</a>
    <h1 class="text-3xl font-semibold tracking-tight mt-1">Active Directory</h1>
   </div>
   <div class="flex flex-wrap items-center gap-3">
@@ -39,10 +39,10 @@
    <p class="text-xs text-muted" id="check-result" role="status">Пароль и сертификат заданы на сервере.</p>
   </section>
   <section class="tile min-w-0 p-5 sm:p-6">
-   <h2 class="text-lg font-semibold">Доступ к рабочим столам</h2>
+   <div class="flex flex-wrap gap-2 items-center justify-between"><h2 class="text-lg font-semibold">Доступ к рабочим столам</h2><a href="/connections" class="text-sm font-semibold text-accent">Подключения →</a></div>
    <p class="text-sm text-muted mt-1">Управление включает просмотр. «Нет» снимает права только у выбранной группы. Доступ через другие группы сохраняется.</p>
    <div id="targets" role="group" aria-label="Рабочие столы" class="grid sm:grid-cols-2 gap-3 my-5"></div>
-   <div class="flex flex-wrap gap-3 items-center mb-3">
+   <div id="group-tools"><div class="flex flex-wrap gap-3 items-center mb-3">
     <div class="relative flex-1 min-w-40">
      <svg class="size-4 absolute top-3.5 left-3.5 fill-none stroke-2 stroke-current text-muted" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
      <input id="search-group" class="ad-field pl-10" type="search" placeholder="Название группы или GUID" aria-label="Поиск группы">
@@ -52,7 +52,7 @@
    <div class="flex flex-wrap justify-between items-center py-2 text-xs font-medium text-muted gap-1">
     <span id="group-count"></span><span id="permissions"></span>
    </div>
-   <div id="groups"></div>
+   </div><div id="groups"></div>
    <div id="pages" class="flex items-center justify-between gap-2 pt-3" hidden>
     <button id="previous" class="choice bg-soft text-accent">Назад</button>
     <span id="page" class="text-sm text-muted"></span>

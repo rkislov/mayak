@@ -12,7 +12,11 @@ parser.add_argument("url")
 parser.add_argument("principal")
 parser.add_argument("role", choices=["overview", "directory", "view", "control"])
 parser.add_argument("--ad", action="store_true", help="Check AD group sync and role in account tile")
+parser.add_argument("--desktop", help="Open this desktop from a non-admin user's portal")
+parser.add_argument("--only", action="store_true", help="Expect exactly one authorized desktop")
 args = parser.parse_args()
+if args.desktop and args.role not in ("view", "control") or args.only and not args.desktop:
+    parser.error("--desktop requires view or control, --only requires --desktop")
 target = urllib.parse.urlsplit(args.url)
 assert target.scheme == 'https' and target.hostname and not target.username
 assert target.path in ('', '/') and not target.query and not target.fragment
@@ -32,8 +36,8 @@ def js(script):
     return call(session + "/execute/sync", {"script": script, "args": []})
 
 
-def wait_for(expression):
-    for _ in range(80):
+def wait_for(expression, attempts=80):
+    for _ in range(attempts):
         if js("return " + expression):
             return
         time.sleep(0.1)
@@ -66,6 +70,24 @@ try:
     wait_for("!!document.querySelector('#principal')")
     assert js("return document.querySelector('#principal').textContent") == args.principal
     assert js("return !document.cookie.includes('__Host-mayak-')")
+    if args.desktop:
+        wait_for("!!document.querySelector('#desktops article')")
+        assert not js("return !!document.querySelector('#manage, #open-directory')")
+        assert js("return fetch('/api/connections').then(r=>r.status)") == 403
+        assert js("return fetch('/api/connections',{method:'PUT',body:'{}'}).then(r=>r.status)") == 403
+        items = js("return fetch('/api/desktops').then(r=>r.json())")
+        assert not args.only or len(items) == 1
+        assert all(set(d) == {'id', 'name', 'protocol', 'control', 'available'} for d in items)
+        matches = [d for d in items if d['name'] == args.desktop]
+        assert len(matches) == 1 and matches[0]['control'] == (args.role == 'control')
+        for width in (390, 1360):
+            call(session + "/window/rect", {"width": width, "height": 900})
+            assert js("return document.documentElement.scrollWidth <= innerWidth")
+        js("Array.from(document.querySelectorAll('#desktops article')).find(" +
+           "item=>item.querySelector('h2').textContent===" + json.dumps(args.desktop) +
+           ").querySelector('button').click()")
+        wait_for("document.querySelector('#desktop')?.naturalWidth > 0", 500)
+        assert js("return document.querySelector('#principal').textContent") == args.principal
     if args.ad:
         assert js("return !!Date.parse(document.querySelector('#ad-sync')?.dateTime)")
         role = 'Управление' if args.role == 'control' else 'Просмотр'

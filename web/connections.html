@@ -1,0 +1,65 @@
+<main id="connections" class="grid gap-5">
+ <div class="flex flex-wrap gap-3 justify-between items-end">
+  <div>
+   <a class="text-sm text-accent font-medium" href="/">← Мои рабочие столы</a>
+   <h1 class="text-3xl tracking-tight font-semibold mt-1">Подключения</h1>
+   <p class="text-sm text-muted mt-2" id="capacity"></p>
+  </div>
+  <button id="add" class="choice ad-primary" disabled>+ Добавить подключение</button>
+ </div>
+ <div id="notice" role="status" class="text-sm tile p-4" hidden></div>
+ <section class="grid gap-4" id="list"></section>
+ <template id="connection-card">
+  <article class="tile p-5 flex flex-wrap items-center gap-4">
+   <div class="icon"><svg class="size-6 fill-none stroke-current stroke-[1.7]" viewBox="0 0 24 24"><use/></svg></div>
+   <div class="min-w-0 flex-1 basis-60">
+    <h2 class="text-lg font-semibold break-words"></h2>
+    <p class="text-sm text-muted break-all"></p>
+    <small class="block text-xs text-accent mt-1 break-words"></small>
+   </div>
+   <div class="flex flex-wrap gap-1 items-center">
+    <a class="choice bg-soft text-accent">Права групп</a>
+    <button class="choice edit">Изменить</button>
+    <button class="choice remove">Удалить</button>
+   </div>
+  </article>
+ </template>
+ <dialog id="dialog" class="tile m-auto w-[min(94vw,600px)] text-ink p-5 sm:p-7 backdrop:bg-black/40" aria-labelledby="heading">
+  <form id="form" autocomplete="off" class="grid gap-4">
+   <h2 class="text-xl font-semibold" id="heading"></h2>
+   <fieldset id="fields" class="grid gap-4 min-w-0">
+    <div class="grid grid-cols-2 gap-3">
+     <label class="ad-label">Название<input class="ad-field" id="name" required maxlength="100" placeholder="Например, Финансы"></label>
+     <label class="ad-label">Протокол<select class="ad-field" id="protocol"><option value="rdp">RDP</option><option value="spice">SPICE</option></select></label>
+    </div>
+    <div class="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
+     <label class="ad-label">Сервер<input class="ad-field" id="host" list="hosts" required placeholder="server.lab.example" maxlength="253" spellcheck="false"></label>
+     <datalist id="hosts"></datalist>
+     <label class="ad-label">Порт<input id="port" class="ad-field" type="number" min="1" max="65535" required></label>
+    </div>
+    <p class="text-xs text-muted break-words" id="destinations"></p>
+    <div class="grid sm:grid-cols-2 gap-3" id="rdp-fields">
+     <label class="ad-label">Пользователь RDP<input class="ad-field" id="user" maxlength="128" spellcheck="false" autocomplete="off"></label>
+     <label class="ad-label">Домен<input class="ad-field" id="domain-name" maxlength="253" spellcheck="false" placeholder="Необязательно"></label>
+     <label class="ad-label sm:col-span-2">Вход RDP<select id="auth" class="ad-field"><option value="negotiate">NLA · Negotiate</option><option value="kerberos">NLA · Только Kerberos</option></select></label>
+    </div>
+    <label class="ad-label"><span id="secret-label"></span><input id="secret" class="ad-field" type="password" autocomplete="new-password"></label>
+    <label class="flex items-center gap-3 text-sm font-medium"><input id="control" class="size-4 accent-accent" type="checkbox">Разрешить назначение управления</label>
+    <label id="mouse-field" class="ad-label">Мышь SPICE<select id="mouse" class="ad-field"><option value="auto">Автоматически</option><option value="absolute">Абсолютный режим</option><option value="relative">Относительный режим</option></select></label>
+    <p id="hint" class="text-sm rounded-xl p-3 bg-soft text-accent"></p>
+   </fieldset>
+   <p id="form-error" class="text-sm font-medium" role="alert" hidden></p>
+   <div class="flex justify-end gap-3">
+    <button class="choice" id="cancel" type="button">Отменить</button>
+    <button class="choice ad-primary" id="save">Сохранить</button>
+   </div>
+  </form>
+ </dialog>
+ <dialog id="remove-dialog" class="tile m-auto w-[min(94vw,460px)] text-ink p-6 backdrop:bg-black/40" aria-labelledby="remove-title">
+  <h2 class="text-xl font-semibold break-words" id="remove-title"></h2>
+  <p class="text-sm text-muted mt-3">Открытые сеансы завершатся. Сохранённый секрет и назначения групп для этого подключения будут удалены.</p>
+  <div class="flex justify-end gap-2 mt-5"><button id="back" class="choice" autofocus>Отменить</button><button id="delete" class="choice ad-primary">Удалить</button></div>
+ </dialog>
+</main>
+<script defer src="/connections.js"></script>
+</div></body></html>

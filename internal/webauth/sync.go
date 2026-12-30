@@ -97,3 +97,9 @@ func (s *Service) follow(get func() (ad.Decision, error), control bool) {
 		}
 	}()
 }
+
+func (s *Service) HasSessions() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.sessions) > 0
+}

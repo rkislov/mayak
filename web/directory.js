@@ -8,7 +8,9 @@
     return item;
   };
   const pageSize = 6;
-  let state, draft, current, groups, page = 0, busy = false, conflict = false;
+  let current;
+  try { current = decodeURIComponent(location.hash.slice(1)); } catch {}
+  let state, draft, groups, page = 0, busy = false, conflict = false;
 
   async function request(path = '', method = 'GET', body) {
     const response = await fetch('/api/directory' + path, {
@@ -92,6 +94,12 @@
 
   function showGroups() {
     const target = state.desktops[current];
+    el('group-tools').hidden = !target;
+    if (!target) {
+      el('groups').replaceChildren(make('p','rounded-2xl bg-soft p-5 text-accent text-sm','Добавьте подключение, чтобы назначить права группам.'));
+      el('pages').hidden = true;
+      return;
+    }
     const rules = draft.rules[current] || {};
     const all = new Map(groups.map(g => [g.id, g.name]));
     for (const id of Object.keys(rules)) {
@@ -146,7 +154,7 @@
     state = s;
     draft = structuredClone(s.settings);
     conflict = false;
-    current = state.desktops[current] ? current : Object.keys(s.desktops)[0];
+    current = Object.hasOwn(state.desktops,current) ? current : Object.keys(s.desktops)[0];
     groups = s.snapshot.groups || [];
     el('connection').replaceChildren(...s.connections.map((c,i) =>
       new Option(c.server + (s.connections.some(t => t.server === c.server && t.reader !== c.reader) ? ' · ' + c.reader : ''), i)));

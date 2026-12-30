@@ -1,6 +1,4 @@
-//go:build desktop && cgo
-
-package main
+package target
 
 import (
 	"errors"
@@ -11,7 +9,7 @@ import (
 
 // Keep the realm separate from the account name. WinPR otherwise lets
 // a realm embedded in the username override the configured default.
-func rdpTarget(protocol, auth, host, user, domain string) (string, string, error) {
+func RDP(protocol, auth, host, user, domain string) (string, string, error) {
 	switch auth {
 	case "negotiate":
 		return host, domain, nil
@@ -22,7 +20,7 @@ func rdpTarget(protocol, auth, host, user, domain string) (string, string, error
 	default:
 		return "", "", errors.New("для -rdp-auth укажите negotiate или kerberos")
 	}
-	if !dnsName(host) || !dnsName(domain) {
+	if !DNSName(host) || !DNSName(domain) {
 		return "", "", errors.New("для Kerberos нужны полное DNS-имя сервера и DNS-домен в -domain")
 	}
 	if user == "" || strings.TrimSpace(user) != user || strings.ContainsAny(user, "@/\\") || strings.IndexFunc(user, unicode.IsControl) >= 0 {
@@ -31,7 +29,7 @@ func rdpTarget(protocol, auth, host, user, domain string) (string, string, error
 	return strings.ToLower(host), strings.ToUpper(domain), nil
 }
 
-func dnsName(s string) bool {
+func DNSName(s string) bool {
 	if len(s) > 253 || !strings.Contains(s, ".") || net.ParseIP(s) != nil {
 		return false
 	}

@@ -20,7 +20,7 @@ import (
 // Config is opt-in. A partial configuration must never select the legacy UI.
 type Config struct {
 	SPN, Keytab, Viewers, Operators, AD string
-	Directory, Admins, Policy           string
+	Directory, Admins, Policy, Instance string
 	Scope                               ad.Scope
 	requested                           bool
 }
@@ -41,6 +41,7 @@ func (c *Config) Flags(fs *flag.FlagSet, desktop bool) {
 	add("web-ad", &c.AD, "JSON с настройками LDAPS и objectGUID групп безопасности AD")
 	add("web-viewers", &c.Viewers, "Имена user@REALM через запятую для доступа к интерфейсу")
 	if desktop {
+		add("web-instance", &c.Instance, "Версия подключения, запускаемого mayak-control")
 		add("web-policy", &c.Policy, "Сокет службы прав AD из mayak-control")
 		add("web-operators", &c.Operators, "Имена user@REALM через запятую для управления с -control")
 	} else {
@@ -50,7 +51,7 @@ func (c *Config) Flags(fs *flag.FlagSet, desktop bool) {
 }
 
 func (c Config) Enabled() bool {
-	return c.requested || c.SPN != "" || c.Keytab != "" || c.Viewers != "" || c.Operators != "" || c.AD != "" || c.Admins != "" || c.Directory != "" || c.Policy != ""
+	return c.requested || c.SPN != "" || c.Keytab != "" || c.Viewers != "" || c.Operators != "" || c.AD != "" || c.Admins != "" || c.Directory != "" || c.Policy != "" || c.Instance != ""
 }
 
 var dns = regexp.MustCompile(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
@@ -61,6 +62,9 @@ func (c Config) policy(port int, control bool) (string, map[string]bool, error) 
 	host, httpService := strings.CutPrefix(service, "HTTP/")
 	if !ok || !httpService || !dns.MatchString(host) || host != strings.ToLower(host) || len(host) > 253 || !dns.MatchString(realm) || realm != strings.ToUpper(realm) || len(realm) > 253 || port < 1 || port > 65535 {
 		return "", nil, errors.New("для SSO укажите -web-spn HTTP/host.example.org@EXAMPLE.ORG и корректный порт")
+	}
+	if c.Instance != "" && c.Policy == "" {
+		return "", nil, errors.New("для управляемого подключения нужен -web-policy")
 	}
 	managed := c.Directory != ""
 	if managed != (c.Admins != "") || managed && (control || c.AD != "" || c.Operators != "" || c.Policy != "") {
@@ -132,7 +136,7 @@ func (c Config) Open(port int, control bool, pair tls.Certificate) (*Service, er
 		}
 	}
 	if c.Policy != "" {
-		get, err := ad.PolicyClient(c.Policy, c.Scope, realm)
+		get, err := ad.InstanceClient(c.Policy, c.Scope, realm, c.Instance)
 		if err != nil {
 			return nil, err
 		}
