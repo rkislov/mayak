@@ -7,6 +7,7 @@
 #include <winpr/synch.h>
 #include <winpr/sysinfo.h>
 #include "_cgo_export.h"
+#include "native_peer.h"
 
 static BOOL dirty;
 
@@ -106,20 +107,34 @@ int run_rdp(char *host, int port, char *user, char *domain, char *password,
         !freerdp_settings_set_uint32(s, FreeRDP_ColorDepth, 32))
         goto out;
     result = 3;
+    if (mayak_native_enabled() && !mayak_native_size(s))
+        goto out;
     if (!freerdp_connect(f))
         goto out;
 
+    if (mayak_native_enabled())
+        nativeConnected();
     HANDLE events[64];
     UINT64 last = 0;
     result = 0;
     while (!freerdp_shall_disconnect_context(ctx)) {
         DWORD n = freerdp_get_event_handles(ctx, events, 64);
         if (!n || WaitForMultipleObjects(n, events, FALSE, 12) == WAIT_FAILED ||
-            !freerdp_check_event_handles(ctx) || !process_input(ctx)) {
+            !freerdp_check_event_handles(ctx) ||
+            !(mayak_native_enabled() ? mayak_native_events(ctx) : process_input(ctx))) {
             result = 4;
             break;
         }
-        if (dirty && GetTickCount64() - last >= 100) {
+        if (mayak_native_enabled()) {
+            if (GetTickCount64() - last >= 40) {
+                if (!mayak_native_frame(ctx, dirty)) {
+                    result = 5;
+                    break;
+                }
+                dirty = FALSE;
+                last = GetTickCount64();
+            }
+        } else if (dirty && GetTickCount64() - last >= 100) {
             rdpGdi *g = ctx->gdi;
             if (!publish(g->primary_buffer, g->width, g->height, g->stride)) {
                 result = 5;

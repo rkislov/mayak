@@ -60,6 +60,12 @@
 @source "./assets.go";
 @layer components{
  #portal button:disabled,#connections button:disabled{@apply opacity-50 cursor-not-allowed;}
+ #portal :is(button,input,a):focus-visible{@apply outline-2 outline-offset-2 outline-accent}
+ .portal-actions{@apply flex gap-2 flex-wrap self-end}
+ .portal-actions .choice{@apply flex-auto px-3 whitespace-nowrap}
+ #native-dialog{max-height:90dvh;overflow-y:auto}
+ .native-credential{@apply border border-line rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2}
+ .native-credential .choice{@apply rounded-xl px-2.5 py-2 text-xs bg-soft text-accent}
  .filter{@apply cursor-pointer text-sm font-medium px-4 py-2 rounded-xl text-accent}
  .filter[aria-pressed=true]{background:var(--card);@apply shadow-xs}
  #connections dialog{max-height:90dvh;overflow-y:auto}

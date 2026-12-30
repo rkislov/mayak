@@ -6,6 +6,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 parser = argparse.ArgumentParser()
 parser.add_argument("url")
@@ -14,9 +15,10 @@ parser.add_argument("role", choices=["overview", "directory", "view", "control"]
 parser.add_argument("--ad", action="store_true", help="Check AD group sync and role in account tile")
 parser.add_argument("--desktop", help="Open this desktop from a non-admin user's portal")
 parser.add_argument("--only", action="store_true", help="Expect exactly one authorized desktop")
+parser.add_argument("--native-profile", action="store_true", help="Download and check the Microsoft RDP profile instead of opening the web viewer")
 args = parser.parse_args()
-if args.desktop and args.role not in ("view", "control") or args.only and not args.desktop:
-    parser.error("--desktop requires view or control, --only requires --desktop")
+if args.desktop and args.role not in ("view", "control") or (args.only or args.native_profile) and not args.desktop:
+    parser.error("--desktop requires view or control, --only and --native-profile require --desktop")
 target = urllib.parse.urlsplit(args.url)
 assert target.scheme == 'https' and target.hostname and not target.username
 assert target.path in ('', '/') and not target.query and not target.fragment
@@ -44,7 +46,46 @@ def wait_for(expression, attempts=80):
     raise RuntimeError("Timed out waiting for " + expression)
 
 
+def check_native_profile(card):
+    # A real WebDriver click preserves browser user activation for the download.
+    button = js("return " + card + ".querySelector('.native-rdp')")
+    call(session + "/element/" + button["element-6066-11e4-a52e-4f735466cecf"] + "/click", {})
+    wait_for("document.querySelector('#native-dialog').open && !document.querySelector('#native-details').hidden")
+    assert js("return document.querySelector('#native-code').textContent === '••••••••'")
+    assert js("return document.querySelector('#native-expires').textContent.length > 0")
+    for width in (390, 1360):
+        call(session + "/window/rect", {"width": width, "height": 900})
+        assert js("const d=document.querySelector('#native-dialog'); return d.scrollWidth <= d.clientWidth && d.offsetWidth <= innerWidth")
+    for _ in range(100):
+        files = list(downloads.iterdir())
+        if len(files) == 1 and files[0].suffix == ".rdp" and files[0].stat().st_size:
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError("Expected one completed .rdp download")
+    content = files[0].read_bytes()
+    assert content.startswith(b'\xff\xfe')
+    lines = content.decode("utf-16").splitlines()
+    assert sum(line.startswith("full address:s:") for line in lines) == 1
+    assert "authentication level:i:1" in lines and "enablecredsspsupport:i:1" in lines
+    assert "redirectclipboard:i:0" in lines and "redirectdrives:i:0" in lines
+    assert not any(line.lower().startswith("password") for line in lines)
+    assert "username:s:" + js("return document.querySelector('#native-user').textContent") in lines
+    # Keep the one-time password inside Chromium. Never return it to WebDriver.
+    assert js("""const reveal=document.querySelector('#native-reveal'), field=document.querySelector('#native-code');
+        reveal.click();
+        const shown=field.textContent.length > 0 && !field.textContent.includes('•');
+        reveal.click();
+        return shown && field.textContent === '••••••••'""")
+    js("document.querySelector('#native-close').click()")
+    assert js("""return !document.querySelector('#native-dialog').open &&
+        !document.querySelector('#native-download').hasAttribute('href') &&
+        !document.querySelector('#native-user').textContent && !document.querySelector('#native-code').textContent""")
+
+
 profile = tempfile.TemporaryDirectory()
+downloads = Path(profile.name, "downloads")
+downloads.mkdir(mode=0o700)
 driver = subprocess.Popen(["chromedriver", "--port=9516"], stdout=subprocess.DEVNULL)
 session = None
 try:
@@ -54,7 +95,7 @@ try:
     for attempt in range(2):
         info = call("/session", {"capabilities": {"alwaysMatch": {
             "pageLoadStrategy": "eager",
-            "goog:chromeOptions": {"args": [
+            "goog:chromeOptions": {"prefs": {"download.default_directory": str(downloads), "download.prompt_for_download": False}, "args": [
                 "--headless", "--no-sandbox", "--disable-dev-shm-usage", "--window-size=1360,960",
                 "--user-data-dir=" + profile.name
             ]}
@@ -77,18 +118,26 @@ try:
         assert js("return fetch('/api/connections',{method:'PUT',body:'{}'}).then(r=>r.status)") == 403
         items = js("return fetch('/api/desktops').then(r=>r.json())")
         assert not args.only or len(items) == 1
-        assert all(set(d) == {'id', 'name', 'protocol', 'control', 'available'} for d in items)
+        assert all(set(d) - {'native'} == {'id', 'name', 'protocol', 'control', 'available'} for d in items)
         matches = [d for d in items if d['name'] == args.desktop]
         assert len(matches) == 1 and matches[0]['control'] == (args.role == 'control')
         for width in (390, 1360):
             call(session + "/window/rect", {"width": width, "height": 900})
             assert js("return document.documentElement.scrollWidth <= innerWidth")
-        js("Array.from(document.querySelectorAll('#desktops article')).find(" +
-           "item=>item.querySelector('h2').textContent===" + json.dumps(args.desktop) +
-           ").querySelector('button').click()")
-        wait_for("document.querySelector('#desktop')?.naturalWidth > 0", 500)
-        assert js("return document.querySelector('#principal').textContent") == args.principal
-    if args.ad:
+        card = ("Array.from(document.querySelectorAll('#desktops article')).find(" +
+                "item=>item.querySelector('h2').textContent===" + json.dumps(args.desktop) + ")")
+        expected = sorted(d["name"] for d in items if d["protocol"] == "rdp" and d.get("native"))
+        actual = js("""return Array.from(document.querySelectorAll('#desktops .native-rdp'),
+            btn=>btn.closest('article').querySelector('h2').textContent)""")
+        assert sorted(actual) == expected
+        if args.native_profile:
+            assert args.desktop in expected
+            check_native_profile(card)
+        else:
+            js(card + ".querySelector('.browser-open').click()")
+            wait_for("document.querySelector('#desktop')?.naturalWidth > 0", 500)
+            assert js("return document.querySelector('#principal').textContent") == args.principal
+    if args.ad and not args.native_profile:
         assert js("return !!Date.parse(document.querySelector('#ad-sync')?.dateTime)")
         role = 'Управление' if args.role == 'control' else 'Просмотр'
         assert role in js("return document.querySelector('#account').innerText")
@@ -126,7 +175,7 @@ try:
             assert not js("return document.getElementById('theme-status').textContent")
             call(session + "/refresh", {})
             wait_for(f"document.getElementById('{theme}')?.checked")
-    else:
+    elif not args.native_profile:
         wait_for("document.getElementById('desktop')?.naturalWidth > 0")
         mode = js("return fetch('/mode').then(r=>r.text())")
         assert mode == args.role
@@ -146,7 +195,7 @@ try:
     assert js("return document.querySelector('#principal').textContent") == args.principal
     js("document.querySelector('#account button').click()")
     wait_for("document.title === 'Маяк · Выход'")
-    print("SSO, role, logout and re-entry OK", args.role)
+    print("SSO, role, logout and re-entry OK", args.role, "native .rdp" if args.native_profile else "")
 finally:
     if session:
         call(session, method="DELETE")

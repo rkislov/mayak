@@ -24,6 +24,7 @@ import (
 // Only the deployment configuration may choose the executable, trust roots,
 // outbound destinations and local ports. Browsers supply no filesystem paths.
 type Publisher struct {
+	Native       *NativeConfig `json:"native,omitempty"`
 	Binary       string        `json:"binary"`
 	KeyFile      string        `json:"key_file"`
 	Ports        []int         `json:"ports"`
@@ -141,6 +142,11 @@ func (m *Manager) restore(pubs map[string]publication) error {
 		}
 		used[port] = true
 	}
+	if p.Native != nil {
+		if err := p.Native.validate(used); err != nil {
+			return err
+		}
+	}
 	for _, dst := range p.Destinations {
 		if (dst.Protocol != "rdp" && dst.Protocol != "spice") || !address(dst.Target, true) || !filepath.IsAbs(dst.CA) {
 			return errors.New("проверьте протокол, адрес и CA разрешённой цели")
@@ -192,7 +198,7 @@ func (m *Manager) CheckPort(port int) error {
 		}
 		used[d.Port] = true
 	}
-	if p := m.cat.Publisher; p != nil && slices.Contains(p.Ports, port) {
+	if p := m.cat.Publisher; p != nil && (slices.Contains(p.Ports, port) || p.Native != nil && slices.Contains(p.Native.Ports, port)) {
 		return errors.New("порт портала зарезервирован для рабочего стола")
 	}
 	return nil
@@ -309,6 +315,7 @@ type Visitor struct {
 	ObjectID      string
 }
 type Card struct {
+	Native    bool   `json:"native,omitempty"`
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Protocol  string `json:"protocol"`
@@ -342,7 +349,9 @@ func (m *Manager) Cards(v Visitor) ([]Card, string) {
 	var id string
 	m.visit(v, func(k string, d Desktop, g Grant) {
 		id = g.ID
-		cards = append(cards, Card{cardID(k), d.Name, d.Protocol, g.Operator, d.Port != 0})
+		p := m.cat.Publisher
+		native := p != nil && p.Native != nil && d.Protocol == "rdp" && m.publications[k].Instance != ""
+		cards = append(cards, Card{ID: cardID(k), Name: d.Name, Protocol: d.Protocol, Control: g.Operator, Available: d.Port != 0, Native: native})
 	})
 	slices.SortFunc(cards, func(a, b Card) int { return strings.Compare(a.Name, b.Name) })
 	return cards, id

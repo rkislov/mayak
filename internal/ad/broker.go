@@ -24,6 +24,8 @@ type Broker struct {
 	mu        sync.Mutex
 	running   map[int]*process
 	closed    bool
+	native    map[int]*nativeSession
+	nativeWG  sync.WaitGroup
 }
 
 type process struct {
@@ -181,6 +183,11 @@ func (b *Broker) Reconcile() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	m := b.Directory
+	for _, s := range b.native {
+		if _, ok := s.current(m); !ok || b.closed {
+			s.cancel()
+		}
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for port, proc := range b.running {
@@ -204,4 +211,5 @@ func (b *Broker) Close() {
 	b.closed = true
 	b.mu.Unlock()
 	b.Reconcile()
+	b.nativeWG.Wait()
 }

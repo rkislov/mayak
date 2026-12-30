@@ -67,6 +67,20 @@ func directoryAPI(b *ad.Broker) http.Handler {
 		cards, _ := m.Cards(id.Visitor)
 		write(w, cards)
 	})
+	mux.HandleFunc("POST /api/desktops/{id}/native", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := webauth.Current(r)
+		w.Header().Set("Cache-Control", "no-store")
+		grant, err := b.Issue(id.Visitor, r.PathValue("id"), id.Done())
+		if errors.Is(err, ad.ErrCapacity) {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		write(w, grant)
+	})
 	mux.HandleFunc("POST /api/desktops/{id}/open", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := webauth.Current(r)
 		port, err := b.Open(r.Context(), id.Visitor, r.PathValue("id"))

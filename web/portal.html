@@ -49,9 +49,53 @@
     <h2 class="text-xl font-semibold break-words"></h2>
     <span class="inline-flex mt-2 rounded-full bg-soft text-accent text-xs font-medium px-3 py-1.5"></span>
    </div>
-   <button class="choice ad-primary self-end">Подключиться</button>
+   <div class="portal-actions">
+    <button class="choice ad-primary browser-open">Подключиться</button>
+    <button class="choice native-rdp bg-soft text-accent" aria-haspopup="dialog" aria-controls="native-dialog">
+     <svg class="size-4 stroke-current stroke-2 fill-none" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+     Скачать .rdp
+    </button>
+   </div>
   </article>
  </template>
+ <dialog id="native-dialog" class="tile m-auto w-[min(94vw,480px)] text-ink p-5 sm:p-7 backdrop:bg-black/40" aria-labelledby="native-title" aria-describedby="native-status">
+  <div class="flex items-center gap-3">
+   <div class="icon"><svg class="size-6 fill-none stroke-current stroke-[1.7]" viewBox="0 0 24 24" aria-hidden="true"><use href="#screen"/></svg></div>
+   <div class="min-w-0">
+    <p class="text-xs text-accent font-semibold">Microsoft RDP</p>
+    <h2 class="text-xl font-semibold break-words" id="native-title"></h2>
+   </div>
+  </div>
+  <p id="native-status" class="mt-4 text-sm text-muted" role="status"></p>
+  <div id="native-details" hidden>
+   <div class="grid gap-3 my-4">
+    <div class="native-credential">
+     <div class="min-w-0">
+      <p class="text-xs font-medium text-muted">Временный логин</p>
+      <bdi id="native-user" class="block font-mono text-sm break-all mt-1"></bdi>
+     </div>
+     <button id="native-copy-user" class="choice" aria-label="Скопировать логин">Копировать</button>
+    </div>
+    <div class="native-credential">
+     <div class="min-w-0">
+      <p class="text-xs font-medium text-muted">Одноразовый пароль</p>
+      <bdi id="native-code" class="block font-mono text-sm break-all mt-1"></bdi>
+     </div>
+     <div class="flex flex-wrap gap-1">
+      <button id="native-reveal" class="choice" aria-controls="native-code" aria-pressed="false">Показать</button>
+      <button id="native-copy-code" class="choice" aria-label="Скопировать пароль">Копировать</button>
+     </div>
+    </div>
+   </div>
+   <p class="text-sm text-accent font-semibold">Время на вход <span id="native-expires" class="tabular-nums" role="timer"></span></p>
+   <p class="mt-1 text-xs text-muted">Не вводите доменный пароль. После входа очистите буфер обмена, если копировали пароль.</p>
+   <p id="native-copy-status" role="status" class="mt-2 text-sm text-accent"></p>
+  </div>
+  <div class="flex items-center justify-end gap-3 flex-wrap mt-5">
+   <a id="native-download" class="choice bg-soft text-accent" download hidden>Скачать .rdp ещё раз</a>
+   <button id="native-close" class="choice ad-primary" autofocus>Закрыть</button>
+  </div>
+ </dialog>
 </main>
 <script defer src="/portal.js"></script>
 </div></body></html>

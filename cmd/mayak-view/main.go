@@ -120,6 +120,9 @@ func nextInput(out *C.MayakInput) C.int {
 func main() {
 	runtime.LockOSThread()
 	log.SetFlags(0)
+	if len(os.Args) == 2 && os.Args[1] == "-native-peer" {
+		os.Exit(nativePeer())
+	}
 	user := flag.String("user", "", "Пользователь RDP")
 	domain := flag.String("domain", "", "Домен RDP")
 	auth := flag.String("rdp-auth", "negotiate", "Аутентификация NLA: negotiate или kerberos (без NTLM)")
