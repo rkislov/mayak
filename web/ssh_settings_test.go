@@ -3,6 +3,7 @@ package web
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -39,8 +40,8 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	}
 	on := true
 	change := ad.SSHSettingsEdit{Revision: view.Revision, Enabled: &on, Servers: []ad.SSHServerPolicy{
-		{Target: view.Servers[0].Target, Reviewers: []string{"local:reader"}, Groups: []string{}, Policy: sshgate.Policy{Mode: "interactive", Allow: []string{}, Deny: []string{}, Alert: []string{"sudo"}}},
-		{Target: view.Servers[1].Target, Reviewers: []string{"local:reader"}, Groups: []string{}, Policy: sshgate.Policy{Mode: "controlled", Allow: []string{"id", "uname"}, Deny: []string{"uname"}, Alert: []string{}}},
+		{Target: view.Servers[0].Target, Reviewers: []string{"local:reader"}, Groups: []string{}, CommandRules: []ad.SSHCommandRule{}, Policy: sshgate.Policy{Mode: "interactive", Allow: []string{}, Deny: []string{}, Alert: []string{"sudo"}}},
+		{Target: view.Servers[1].Target, Reviewers: []string{"local:reader"}, Groups: []string{}, CommandRules: []ad.SSHCommandRule{}, Policy: sshgate.Policy{Mode: "controlled", Allow: []string{"id", "uname"}, Deny: []string{"uname"}, Alert: []string{}}},
 	}}
 	// Settings writes must use the authenticated HTTPS origin.
 	req, err := http.NewRequestWithContext(t.Context(), "PUT", srv.URL+settingsPath, strings.NewReader("{}"))
@@ -64,7 +65,26 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 		bad.Servers[0].Reviewers = []string{name}
 		request(admin, "PUT", settingsPath, bad, 422, nil)
 	}
+	// A stale client must never silently erase per-user restrictions or
+	// restore default access by omitting the mandatory-rule flag.
+	change.Servers[1].RequireCommandRule = true
+	change.Servers[1].CommandRules = []ad.SSHCommandRule{
+		{Kind: "local", Subject: "local:admin", Allow: []string{"id"}, Deny: []string{"uname"}},
+	}
+	for _, key := range []string{"commandRules", "requireCommandRule"} {
+		raw, _ := json.Marshal(change)
+		var incomplete map[string]any
+		if err := json.Unmarshal(raw, &incomplete); err != nil {
+			t.Fatal(err)
+		}
+		delete(incomplete["servers"].([]any)[1].(map[string]any), key)
+		request(admin, "PUT", settingsPath, incomplete, 422, nil)
+	}
+	request(reader, "PUT", settingsPath, change, 403, nil)
 	request(admin, "PUT", settingsPath, change, 200, &view)
+	if !view.Servers[1].RequireCommandRule || len(view.Servers[1].CommandRules) != 1 || view.Servers[1].CommandRules[0].Subject != "local:admin" || view.Servers[0].RequireCommandRule || len(view.Servers[0].CommandRules) != 0 {
+		t.Fatal("command restrictions not scoped to the selected server")
+	}
 	if !view.Enabled || view.Servers[1].Mode != "controlled" || len(view.Servers[1].Deny) != 1 || view.Servers[1].Deny[0] != "uname" || view.Revision == change.Revision {
 		t.Fatal("server policy not updated")
 	}

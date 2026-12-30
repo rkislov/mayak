@@ -34,6 +34,9 @@ type Target struct {
 	Secret                           []byte
 	Policy                           *Policy
 	Audit                            func(Event) error
+	// BeforeCommand revalidates the session after the terminal echo and
+	// immediately before dispatching each operation to the remote executor.
+	BeforeCommand func() error
 }
 
 // ValidFingerprint accepts canonical unpadded ssh.FingerprintSHA256 values.
@@ -101,6 +104,7 @@ type Shell struct {
 	outputMu                 sync.Mutex
 	auditMu                  sync.Mutex
 	audit                    func(Event) error
+	beforeCommand            func() error
 	auditErr                 error
 	auditDone                bool
 	echo                     echoTracker
@@ -160,7 +164,7 @@ func openConfigured(ctx context.Context, t Target, cols, rows int, cfg *ssh.Clie
 	}
 	r, w := io.Pipe()
 	s := &Shell{conn: conn, out: r, done: make(chan struct{}), initialCols: cols, initialRows: rows,
-		closed: make(chan struct{}), policy: policy, audit: t.Audit}
+		closed: make(chan struct{}), policy: policy, audit: t.Audit, beforeCommand: t.BeforeCommand}
 	output := &terminalOutput{shell: s, dest: w}
 	stop := context.AfterFunc(ctx, func() { s.Close() })
 	started := false

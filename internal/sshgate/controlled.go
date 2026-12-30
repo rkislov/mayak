@@ -64,13 +64,17 @@ const prompt = "mayak> "
 func (c *controller) serve(s *Shell, out io.Writer) error {
 	finished := make(chan error, 1)
 	go func() { finished <- s.session.Wait() }()
-	menu := "Разрешённые операции\r\n"
+	menu := ""
 	for _, name := range s.policy.Allow {
 		if !slices.Contains(s.policy.Deny, name) {
 			menu += "  " + operation.Usage(name) + "\r\n"
 		}
 	}
-	menu += "Введите операцию и нажмите Enter. Ввод скрыт до проверки. Выход — exit.\r\n" + prompt
+	if menu == "" {
+		menu = "Для вашей учётной записи нет разрешённых операций. Выход — exit.\r\n" + prompt
+	} else {
+		menu = "Разрешённые операции\r\n" + menu + "Введите операцию и нажмите Enter. Ввод скрыт до проверки. Выход — exit.\r\n" + prompt
+	}
 	if _, err := io.WriteString(out, menu); err != nil {
 		return err
 	}
@@ -192,6 +196,12 @@ func (c *controller) process(s *Shell, out io.Writer, line string, invalid bool)
 	}
 	if err := s.conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		return err
+	}
+	// A slow terminal may have blocked the echo across a policy update.
+	if s.beforeCommand != nil {
+		if err := s.beforeCommand(); err != nil {
+			return err
+		}
 	}
 	_, err := io.WriteString(s.in, e.Command+"\n")
 	var data []byte

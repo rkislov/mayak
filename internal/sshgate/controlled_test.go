@@ -8,6 +8,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rkislov/mayak/internal/sshgate/operation"
 	"golang.org/x/crypto/ssh"
@@ -197,6 +198,62 @@ func TestControlledAuditBeforeDispatch(t *testing.T) {
 	io.Copy(io.Discard, s)
 	if _, err := s.Wait(); !errors.Is(err, fail) {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := target.wait(t); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestControlledRevocationDuringEcho(t *testing.T) {
+	dst, _, target := operationTarget(t, func(ch ssh.Channel) error {
+		if _, err := io.WriteString(ch, operation.Greeting); err != nil {
+			return err
+		}
+		var first [1]byte
+		if n, _ := ch.Read(first[:]); n != 0 {
+			return errors.New("revoked operation reached the executor")
+		}
+		return nil
+	})
+	echo, revoked := make(chan struct{}), make(chan struct{})
+	dst.Audit = func(e Event) error {
+		if e.Kind == "output" && string(e.Bytes) == "id\r\n" {
+			close(echo)
+		}
+		return nil
+	}
+	denied := errors.New("grant changed")
+	dst.BeforeCommand = func() error {
+		select {
+		case <-revoked:
+			return denied
+		default:
+			return nil
+		}
+	}
+	s, err := Open(t.Context(), dst, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Drain only the initial menu. The next write to the unbuffered
+	// terminal pipe cannot finish until the client resumes reading.
+	var banner [4096]byte
+	if n, err := s.Read(banner[:]); err != nil || !strings.HasSuffix(string(banner[:n]), prompt) {
+		t.Fatal("expected menu", err)
+	}
+	if _, err := io.WriteString(s, "id\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-echo:
+		close(revoked)
+	case <-time.After(5 * time.Second):
+		t.Fatal("operation never reached the echo")
+	}
+	io.Copy(io.Discard, s)
+	if _, err := s.Wait(); !errors.Is(err, denied) {
+		t.Fatal("dispatch did not see the revoked grant", err)
 	}
 	if err := target.wait(t); err != nil {
 		t.Fatal(err)

@@ -48,7 +48,7 @@ func sshSettingsChange(v SSHSettingsView, reviewers ...string) SSHSettingsEdit {
 	enabled := true
 	e := SSHSettingsEdit{Revision: v.Revision, Enabled: &enabled}
 	for _, server := range v.Servers {
-		e.Servers = append(e.Servers, SSHServerPolicy{Target: server.Target, Reviewers: slices.Clone(reviewers), Groups: []string{}, Policy: sshgate.Policy{
+		e.Servers = append(e.Servers, SSHServerPolicy{Target: server.Target, Reviewers: slices.Clone(reviewers), Groups: []string{}, CommandRules: []SSHCommandRule{}, Policy: sshgate.Policy{
 			Mode: "interactive", Allow: []string{}, Deny: []string{}, Alert: []string{},
 		}})
 	}

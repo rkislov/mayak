@@ -280,9 +280,32 @@
  .ssh-setting-modes label:has(:disabled){@apply opacity-50}
  .ssh-setting-modes label:has(:focus-visible){@apply outline-2 outline-offset-2 outline-accent}
  .ssh-setting-modes input{@apply absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed}
- #ssh-settings-allow .ssh-setting-option{@apply font-mono}
- #ssh-settings-allow [data-denied=true] small::after{content:'Запрещена';@apply block w-fit mt-1 px-2 rounded-full bg-orange-100 text-orange-900 font-sans}
- #ssh-settings-effective[data-empty=true],#ssh-settings-status[data-error=true]{@apply pl-2 text-ink;border-inline-start:3px solid #e57a39}
+ :is(#ssh-settings-allow,#ssh-settings-rule-allow) .ssh-setting-option{@apply font-mono}
+ :is(#ssh-settings-allow,#ssh-settings-rule-allow) [data-denied=true] small::after{content:'Запрещена';@apply block w-fit mt-1 px-2 rounded-full bg-orange-100 text-orange-900 font-sans}
+ #ssh-settings-effective[data-empty=true],#ssh-settings-status[data-error=true],#ssh-settings-rule-status[data-error=true],#ssh-settings-rule-list [data-error=true]{@apply pl-2 text-ink;border-inline-start:3px solid #e57a39}
+ #ssh-settings-rules{@apply w-[min(94vw,990px)] h-[min(92dvh,785px)] max-h-none max-w-none overflow-hidden}
+ #ssh-settings-rules[open]{@apply flex flex-col}
+ #ssh-settings-rules .choice{@apply text-sm py-2 px-3 rounded-xl}
+ #ssh-settings-rules button:disabled{@apply cursor-not-allowed opacity-50}
+ #ssh-settings-rules .tile{@apply rounded-2xl}
+ #ssh-settings-rules .ad-field{@apply py-2.5}
+ #ssh-settings-rules-body{@apply grid gap-3 p-3 flex-1 min-h-0;grid-template-columns:minmax(245px,32%) minmax(0,1fr);background:var(--bg)}
+ #ssh-settings-rule-list,#ssh-settings-rule-picker,#ssh-settings-rule-edit,#ssh-settings-rule-candidates{grid-template-columns:minmax(0,1fr)}
+ #ssh-settings-rule-new,#ssh-settings-rule-delete{@apply text-xs}
+ #ssh-settings-rule-delete:hover{@apply border-orange-500 text-ink}
+ #ssh-settings-rule-status{@apply max-h-14 overflow-auto break-words}
+ @media (max-width:780px){
+  #ssh-settings-rules{@apply w-screen h-dvh rounded-none}
+  #ssh-settings-rules-body{@apply flex flex-col overflow-auto p-2}
+  #ssh-settings-rules-body>*{flex:none}
+  #ssh-settings-rule-list{max-height:12rem}
+  #ssh-settings-rule-candidates{max-height:50dvh;overflow:auto}
+  #ssh-settings-rules>header,#ssh-settings-rules>footer{@apply p-3}
+ }
+ @media (max-height:530px){
+  #ssh-settings-rules[open]{@apply block overflow-auto}
+  #ssh-settings-rules-body{min-height:22rem}
+ }
  @media (max-width:999px){
   #ssh-settings{@apply w-screen h-dvh rounded-none}
   #ssh-settings-layout{@apply flex flex-col p-2 overflow-auto}

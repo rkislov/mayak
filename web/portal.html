@@ -481,13 +481,20 @@
       <p id="ssh-settings-description" class="text-xs text-muted mt-2"></p>
      </fieldset>
      <div id="ssh-settings-strict" class="grid gap-4">
+      <button id="ssh-settings-rules-open" class="flex items-center justify-between gap-3 p-3 text-left rounded-xl bg-soft text-accent cursor-pointer" aria-haspopup="dialog">
+       <span>
+        <span class="block text-sm font-semibold">Правила команд для пользователей и групп AD</span>
+        <span class="block text-xs mt-1" id="ssh-settings-rules-summary"></span>
+       </span>
+       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
       <fieldset class="min-w-0">
-       <legend class="text-sm font-semibold mb-2">Разрешённые команды</legend>
+       <legend class="text-sm font-semibold mb-2">Разрешённые команды сервера</legend>
        <div id="ssh-settings-allow" class="grid gap-2 sm:grid-cols-2"></div>
        <p id="ssh-settings-effective" class="text-xs text-muted mt-2"></p>
       </fieldset>
       <label class="grid gap-1.5">
-       <span class="text-sm font-semibold">Запрещённые команды</span>
+       <span class="text-sm font-semibold">Запрещённые команды сервера</span>
        <textarea id="ssh-settings-deny" class="ad-field font-mono resize-y" rows="2" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Например, sudo, rm"></textarea>
        <span class="text-xs text-muted">Запрет действует даже для отмеченной команды. Укажите имена без аргументов через пробел, запятую или с новой строки.</span>
       </label>
@@ -539,6 +546,75 @@
    <p id="ssh-settings-status" class="text-sm text-muted flex-1 min-w-0 break-words" role="status"></p>
    <button id="ssh-settings-reload" class="choice text-accent">Обновить</button>
    <button id="ssh-settings-save" class="choice ad-primary" disabled>Сохранить</button>
+  </footer>
+ </dialog>
+ <dialog id="ssh-settings-rules" class="tile text-ink backdrop:bg-black/50 m-auto" aria-labelledby="ssh-settings-rules-title">
+  <header class="flex gap-3 items-center p-4 sm:px-6">
+   <div class="mr-auto min-w-0">
+    <h2 class="text-lg sm:text-xl font-semibold tracking-tight" id="ssh-settings-rules-title">Правила команд SSH</h2>
+    <p class="text-xs text-muted mt-1 break-all" id="ssh-settings-rules-target"></p>
+   </div>
+   <button id="ssh-settings-rules-done" class="choice ad-primary" autofocus>Готово</button>
+  </header>
+  <div id="ssh-settings-rules-body">
+   <aside class="tile p-4 min-w-0 min-h-0 flex flex-col gap-3">
+    <div class="flex items-center justify-between gap-2">
+     <h3 id="ssh-settings-rule-count" class="text-sm font-semibold"></h3>
+     <button id="ssh-settings-rule-new" class="choice text-accent bg-soft">+ Добавить</button>
+    </div>
+    <input id="ssh-settings-rule-filter" type="search" class="ad-field" aria-label="Поиск по правилам" placeholder="Поиск по правилам" autocomplete="off" spellcheck="false">
+    <div id="ssh-settings-rule-list" class="grid content-start gap-2 min-h-0 overflow-auto"></div>
+   </aside>
+   <section id="ssh-settings-rule-panel" class="tile p-4 sm:p-5 min-w-0 min-h-0 overflow-auto">
+    <div id="ssh-settings-rule-picker" class="grid gap-3 min-w-0">
+     <h3 class="font-semibold" id="ssh-settings-rule-picker-title">Для кого добавить правило?</h3>
+     <div class="ad-roles" role="group" aria-labelledby="ssh-settings-rule-picker-title">
+      <button id="ssh-settings-rule-local" aria-pressed="true">Локальные пользователи</button>
+      <button id="ssh-settings-rule-group" aria-pressed="false">Группы AD</button>
+     </div>
+     <input id="ssh-settings-rule-search" type="search" class="ad-field" aria-label="Поиск пользователя или группы AD" placeholder="Логин пользователя" autocomplete="off" spellcheck="false">
+     <p class="text-xs text-muted">В списке только те, кому ещё не назначили правило. Назначение ограничивает команды и не даёт доступ к серверу или его записям.</p>
+     <div id="ssh-settings-rule-candidates" class="grid gap-2"></div>
+    </div>
+    <div id="ssh-settings-rule-edit" class="grid gap-4 min-w-0" hidden>
+     <header class="flex gap-2 items-start">
+      <div class="flex-1 min-w-0">
+       <h3 class="font-semibold break-words" id="ssh-settings-rule-name"></h3>
+       <p class="text-xs text-muted mt-1 break-all" id="ssh-settings-rule-type"></p>
+      </div>
+      <button id="ssh-settings-rule-delete" class="choice border border-line">Удалить</button>
+     </header>
+     <div id="ssh-settings-rule-warning" class="rounded-xl bg-orange-100 text-orange-900 text-sm p-3" hidden>
+      <p id="ssh-settings-rule-reason"></p>
+      <button id="ssh-settings-rule-rebind" class="choice mt-2 bg-orange-900 text-white" hidden>Назначить заново</button>
+     </div>
+     <fieldset id="ssh-settings-rule-fields" class="grid gap-3 min-w-0">
+      <fieldset class="grid gap-2 min-w-0">
+       <legend class="text-sm font-semibold mb-1">Разрешить только</legend>
+       <p class="text-xs text-muted">Выберите команды из общего списка сервера. Для правила только с запретами оставьте все отметки пустыми.</p>
+       <div id="ssh-settings-rule-allow" class="grid gap-2 sm:grid-cols-2 min-w-0"></div>
+      </fieldset>
+      <label class="grid gap-1.5">
+       <span class="text-sm font-semibold">Запретить</span>
+       <textarea id="ssh-settings-rule-deny" class="ad-field font-mono resize-y" rows="2" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Например, date, uptime"></textarea>
+       <span class="text-xs text-muted">Укажите имена без аргументов через пробел, запятую или с новой строки.</span>
+      </label>
+     </fieldset>
+     <div class="rounded-xl bg-soft text-accent p-3" aria-live="polite">
+      <h4 class="text-xs font-medium">Доступно по этому правилу</h4>
+      <p class="text-sm font-mono font-semibold mt-1 break-words" id="ssh-settings-rule-preview"></p>
+     </div>
+     <p class="text-xs text-muted">Разрешения подходящих групп объединяются в пределах списка сервера. Любой запрет имеет приоритет.</p>
+    </div>
+   </section>
+  </div>
+  <footer class="grid gap-2 p-4 sm:px-6">
+   <label class="flex gap-2 items-center text-sm font-semibold w-fit cursor-pointer">
+    <input id="ssh-settings-rule-required" type="checkbox" class="size-4 accent-accent cursor-pointer disabled:cursor-not-allowed" aria-describedby="ssh-settings-rule-fallback" autocomplete="off">
+    Требовать назначенное правило
+   </label>
+   <p class="text-xs text-muted" id="ssh-settings-rule-fallback"></p>
+   <p class="text-xs text-muted" id="ssh-settings-rule-status" role="status"></p>
   </footer>
  </dialog>
  <dialog id="ssh-settings-confirm" class="tile text-ink m-auto w-[min(94vw,500px)] p-6 backdrop:bg-black/50" aria-labelledby="ssh-settings-confirm-title">

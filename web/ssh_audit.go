@@ -11,6 +11,35 @@ import (
 	"github.com/rkislov/mayak/internal/webauth"
 )
 
+// A missing false-valued switch must not silently restore baseline rights.
+// Older editors must reload instead of dropping per-subject restrictions.
+func decodeSSHSettings(w http.ResponseWriter, r *http.Request) (ad.SSHSettingsEdit, bool) {
+	var body struct {
+		Revision string `json:"revision"`
+		Enabled  *bool  `json:"enabled"`
+		Servers  []struct {
+			ad.SSHServerPolicy
+			Required *bool `json:"requireCommandRule"`
+		} `json:"servers"`
+	}
+	if !decode(w, r, &body) {
+		return ad.SSHSettingsEdit{}, false
+	}
+	edit := ad.SSHSettingsEdit{Revision: body.Revision, Enabled: body.Enabled}
+	if body.Servers != nil {
+		edit.Servers = make([]ad.SSHServerPolicy, len(body.Servers))
+	}
+	for i, s := range body.Servers {
+		if s.Required == nil || s.CommandRules == nil {
+			http.Error(w, "Обновите страницу и передайте настройки команд для каждого сервера.", http.StatusUnprocessableEntity)
+			return ad.SSHSettingsEdit{}, false
+		}
+		s.RequireCommandRule = *s.Required
+		edit.Servers[i] = s.SSHServerPolicy
+	}
+	return edit, true
+}
+
 func sshAuditRoutes(mux *http.ServeMux, b *ad.Broker) {
 	failure := func(w http.ResponseWriter, err error) {
 		if errors.Is(err, dbaudit.ErrCursor) {
@@ -65,8 +94,8 @@ func sshAuditRoutes(mux *http.ServeMux, b *ad.Broker) {
 		var view ad.SSHSettingsView
 		var err error
 		if r.Method == http.MethodPut {
-			var edit ad.SSHSettingsEdit
-			if !decode(w, r, &edit) {
+			edit, ok := decodeSSHSettings(w, r)
+			if !ok {
 				return
 			}
 			view, err = b.SaveSSHConfiguration(r.Context(), admin, edit)

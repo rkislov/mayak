@@ -151,7 +151,9 @@ type sshRecording struct {
 
 func (b *Broker) sshTarget(s *sshSession, p publication, d destination, cols, rows int) (sshgate.Target, error) {
 	m := b.Directory
-	binding := m.sshBinding(d)
+	m.mu.RLock()
+	binding := m.sshBindingLocked(d, s.visitor)
+	m.mu.RUnlock()
 	if d.Target != s.target || p.Instance != s.instance || binding.version != s.version || s.ctx.Err() != nil {
 		return sshgate.Target{}, ErrHidden
 	}
@@ -183,7 +185,7 @@ func (b *Broker) sshTarget(s *sshSession, p publication, d destination, cols, ro
 	defer b.mu.Unlock()
 	// Opening the journal is deliberately outside b.mu. A changed policy
 	// during that I/O must prevent the credential or agent reaching the host.
-	if b.closed || s.ctx.Err() != nil || !s.policyCurrent(m) {
+	if _, ok := s.current(m); b.closed || s.ctx.Err() != nil || !ok {
 		return sshgate.Target{}, ErrHidden
 	}
 	if b.sshActive == nil {
@@ -192,7 +194,10 @@ func (b *Broker) sshTarget(s *sshSession, p publication, d destination, cols, ro
 	b.sshActive[s.rec.base.Session] = s
 	t := sshgate.Target{Address: p.Target, User: p.User, Auth: p.Auth, Fingerprint: d.HostKey, Policy: &policy}
 	if s.rec.full {
-		t.Audit = s.sshEvent
+		t.Audit = func(e sshgate.Event) error { return s.sshEvent(m, e) }
+	}
+	if policy.Mode == "controlled" {
+		t.BeforeCommand = func() error { return s.checkSSHCommand(m) }
 	}
 	return t, nil
 }
@@ -231,7 +236,22 @@ func (s *sshSession) recordSSH(e dbaudit.Event) error {
 	return nil
 }
 
-func (s *sshSession) sshEvent(a sshgate.Event) error {
+// Check the latest grant even between watcher ticks. The gateway repeats
+// this check after any blocking journal or terminal I/O, just before dispatch.
+func (s *sshSession) checkSSHCommand(m *Manager) error {
+	if _, ok := s.current(m); !ok || s.ctx.Err() != nil {
+		s.cancel()
+		return ErrHidden
+	}
+	return nil
+}
+
+func (s *sshSession) sshEvent(m *Manager, a sshgate.Event) error {
+	if a.Kind == "command" {
+		if err := s.checkSSHCommand(m); err != nil {
+			return err
+		}
+	}
 	e := dbaudit.Event{Kind: a.Kind, Rule: a.Rule, Status: a.Status}
 	if e.Status == "" {
 		e.Status = "ok"

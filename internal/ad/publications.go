@@ -496,7 +496,11 @@ func (m *Manager) Cards(v Visitor) ([]Card, string) {
 			if err != nil {
 				return
 			}
-			binding := m.sshBinding(dst)
+			// The initial Kerberos lookup has not pinned the object yet.
+			// Evaluate its card against the grant from this same snapshot.
+			visitor := v
+			visitor.ObjectID = g.ID
+			binding := m.sshBindingLocked(dst, visitor)
 			card.Recording = binding.recording
 			card.Controlled = binding.policy.Mode == "controlled"
 			if binding.recording {

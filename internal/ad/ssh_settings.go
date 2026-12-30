@@ -21,9 +21,11 @@ import (
 // SSHServerPolicy covers every login and client for one exact catalog host:port.
 // Host keys, credentials and the list of destinations never come from the editor.
 type SSHServerPolicy struct {
-	Target    string   `json:"target"`
-	Reviewers []string `json:"reviewers"`
-	Groups    []string `json:"groups"`
+	Target             string           `json:"target"`
+	Reviewers          []string         `json:"reviewers"`
+	Groups             []string         `json:"groups"`
+	CommandRules       []SSHCommandRule `json:"commandRules"`
+	RequireCommandRule bool             `json:"requireCommandRule"`
 	sshgate.Policy
 }
 
@@ -88,7 +90,7 @@ func (m *Manager) restoreSSHSettings(data []byte) error {
 	}
 	defer clear(raw)
 	var cfg sshSettings
-	if json.Unmarshal(raw, &cfg) != nil || cfg.Revision == "" || (cfg.Version != 0 && cfg.Version != 2) {
+	if json.Unmarshal(raw, &cfg) != nil || cfg.Revision == "" || (cfg.Version != 0 && cfg.Version != 2 && cfg.Version != 3) {
 		return bad
 	}
 	// A legacy snapshot granted access to all its destinations. Migrate
@@ -98,6 +100,13 @@ func (m *Manager) restoreSSHSettings(data []byte) error {
 		if cfg.Version == 0 {
 			s.Reviewers = append([]string{}, cfg.Reviewers...)
 			s.Groups = []string{}
+		}
+		if cfg.Version < 3 {
+			s.CommandRules = []SSHCommandRule{}
+			s.RequireCommandRule = false
+		}
+		if err := s.checkCommandRules(cfg.LocalIDs); err != nil {
+			return bad
 		}
 		if s.Mode == "" || s.Validate() != nil || s.Reviewers == nil || s.Groups == nil ||
 			cfg.Enabled && len(s.Reviewers)+len(s.Groups) == 0 {
@@ -118,21 +127,23 @@ func (m *Manager) sshRecordingEnabled() bool {
 }
 
 func (m *Manager) sshAccess(d destination) (bool, sshgate.Policy) {
+	record, server := m.sshServer(d, m.sshSettings.Load())
+	return record, server.Policy
+}
+
+// Resolve both the baseline policy and its restrictions from one snapshot.
+func (m *Manager) sshServer(d destination, cfg *sshSettings) (bool, SSHServerPolicy) {
 	p := m.cat.Publisher
-	if cfg := m.sshSettings.Load(); cfg != nil {
-		// Making recording mandatory overrides an earlier opt-out, while
-		// leaving the saved reviewer restrictions in place.
-		if !cfg.Enabled && p.SSHAudit != nil {
-			return true, p.sshPolicy(d)
-		}
+	if cfg != nil && (cfg.Enabled || p.SSHAudit == nil) {
 		for _, s := range cfg.Servers {
 			if s.Target == d.Target {
-				return cfg.Enabled, s.Policy
+				return cfg.Enabled, s
 			}
 		}
-		return cfg.Enabled, p.sshPolicy(d)
+		return cfg.Enabled, SSHServerPolicy{Target: d.Target, Policy: p.sshPolicy(d)}
 	}
-	return p.SSHAudit != nil, p.sshPolicy(d)
+	// Mandatory recording overrides a previously saved opt-out.
+	return p.SSHAudit != nil, SSHServerPolicy{Target: d.Target, Policy: p.sshPolicy(d)}
 }
 
 func (m *Manager) boundReviewer(name, id string) bool {
@@ -216,6 +227,12 @@ func (b *Broker) sshConfiguration() (SSHSettingsView, map[string]string) {
 				// Do not preselect a reused login after account edits.
 				return ids[name] != "" && cfg.LocalIDs[name] != ids[name]
 			})
+			server.CommandRules = cloneCommandRules(server.CommandRules)
+			for i, r := range server.CommandRules {
+				if r.Kind == "local" && (ids[r.Subject] == "" || ids[r.Subject] != cfg.LocalIDs[r.Subject]) {
+					server.CommandRules[i].Obsolete = true
+				}
+			}
 			byTarget[server.Target] = server
 		}
 	} else if p.SSHAudit != nil {
@@ -251,6 +268,7 @@ func (b *Broker) sshConfiguration() (SSHSettingsView, map[string]string) {
 		server, ok := byTarget[d.Target]
 		if !ok {
 			server.Reviewers = defaults
+			server.CommandRules = []SSHCommandRule{}
 		}
 		server.Target, server.Policy = d.Target, policy
 		server.Reviewers = append([]string{}, server.Reviewers...)
@@ -287,7 +305,7 @@ func validateSSHSettings(e SSHSettingsEdit, view SSHSettingsView, ids map[string
 	if view.Required && !*e.Enabled {
 		return nil, errors.New("обязательная запись задана в каталоге сервера")
 	}
-	cfg := &sshSettings{Version: 2, Revision: rand.Text(), Enabled: *e.Enabled, LocalIDs: map[string]string{}, Servers: []SSHServerPolicy{}}
+	cfg := &sshSettings{Version: 3, Revision: rand.Text(), Enabled: *e.Enabled, LocalIDs: map[string]string{}, Servers: []SSHServerPolicy{}}
 	groups := map[string]bool{}
 	for _, g := range view.Groups {
 		groups[g.ID] = true
@@ -337,6 +355,9 @@ func validateSSHSettings(e SSHSettingsEdit, view SSHSettingsView, ids map[string
 		}
 		if err := s.Validate(); err != nil {
 			return nil, fmt.Errorf("%s — проверьте режим и списки команд. В строгом режиме нужна хотя бы одна допустимая операция. Имена не должны повторяться или содержать аргументы", s.Target)
+		}
+		if err := s.prepareCommandRules(cfg, ids, groups, view.GroupsStale, current.CommandRules); err != nil {
+			return nil, fmt.Errorf("%s — %w", s.Target, err)
 		}
 		s.Allow = slices.Clone(s.Allow)
 		s.Deny = slices.Clone(s.Deny)
@@ -400,7 +421,7 @@ func (b *Broker) SaveSSHConfiguration(ctx context.Context, admin string, edit SS
 		groups += len(s.Groups)
 	}
 	msg := fmt.Sprintf("Сохранены настройки SSH · %s · серверов %d · назначений пользователей %d · назначений групп AD %d", mode, len(cfg.Servers), users, groups)
-	if logChange("ok", msg) != nil {
+	if logChange("ok", msg+commandRuleChanges(current, cfg)) != nil {
 		log.Printf("SSH · сбой записи подтверждения изменения %s", change.Connection)
 	}
 	out, _ := b.sshConfiguration()

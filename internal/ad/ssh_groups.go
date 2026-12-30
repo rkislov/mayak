@@ -23,6 +23,10 @@ func (m *Manager) sshGroupOptions() ([]Group, bool) {
 func (m *Manager) auditMember(v Visitor) (*graph, person) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	return m.auditMemberLocked(v)
+}
+
+func (m *Manager) auditMemberLocked(v Visitor) (*graph, person) {
 	now := time.Now()
 	name, realm, ok := strings.Cut(v.Principal, "@")
 	if v.Local || !ok || realm == "" || realm != m.state.Realm || !m.auditDirectoryReady(now) {
@@ -56,10 +60,17 @@ func (m *Manager) PortalObjectID(v Visitor) string {
 }
 
 func (m *Manager) sshAuditGroups(v Visitor) map[string]bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.sshGroupsLocked(v)
+}
+
+// The terminal grants and command rules must use the same directory snapshot.
+func (m *Manager) sshGroupsLocked(v Visitor) map[string]bool {
 	if v.ObjectID == "" {
 		return nil
 	}
-	g, u := m.auditMember(v)
+	g, u := m.auditMemberLocked(v)
 	if g == nil {
 		return nil
 	}

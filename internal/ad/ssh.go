@@ -45,16 +45,18 @@ type sshSession struct {
 	listener     *net.TCPListener
 }
 
-// Admission and activation must agree about the policy of this destination.
-// Reviewer changes and unrelated servers never affect this version.
+// Admission and activation must agree about this visitor's effective policy.
+// Group names, unrelated rules and reviewer edits are not part of the version.
 type sshBinding struct {
 	recording bool
 	policy    sshgate.Policy
 	version   string
 }
 
-func (m *Manager) sshBinding(d destination) sshBinding {
-	recording, p := m.sshAccess(d)
+// Call with m.mu held so the target grant and command groups are evaluated
+// against the same directory snapshot.
+func (m *Manager) sshBindingLocked(d destination, v Visitor) sshBinding {
+	recording, p := m.sshEffectiveAccessLocked(d, v)
 	if p.Mode == "" {
 		p.Mode = "interactive"
 	}
@@ -64,6 +66,8 @@ func (m *Manager) sshBinding(d destination) sshBinding {
 		return copy
 	}
 	key := sshgate.Policy{Mode: p.Mode, Allow: ordered(p.Allow), Deny: ordered(p.Deny), Alert: ordered(p.Alert)}
+	// An explicit denial has priority regardless of the allow checkbox.
+	key.Allow = slices.DeleteFunc(key.Allow, func(name string) bool { return slices.Contains(key.Deny, name) })
 	raw, _ := json.Marshal(struct {
 		Recording bool
 		Policy    sshgate.Policy
@@ -72,22 +76,28 @@ func (m *Manager) sshBinding(d destination) sshBinding {
 	return sshBinding{recording: recording, policy: p, version: hex.EncodeToString(digest[:])}
 }
 
-func (s *sshSession) bind(m *Manager, d destination) sshBinding {
-	binding := m.sshBinding(d)
-	s.target, s.destination, s.version = d.Target, d, binding.version
-	return binding
-}
-
-func (s *sshSession) policyCurrent(m *Manager) bool {
-	return s.version != "" && s.version == m.sshBinding(s.destination).version
+func (s *sshSession) bind(m *Manager) (publication, sshBinding, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	p := s.publicationLocked(m)
+	if p.Instance == "" {
+		return publication{}, sshBinding{}, false
+	}
+	d, err := m.cat.Publisher.destination(p.Spec)
+	if err != nil || !d.Control {
+		return publication{}, sshBinding{}, false
+	}
+	binding := m.sshBindingLocked(d, s.visitor)
+	s.instance, s.target, s.destination, s.version = p.Instance, d.Target, d, binding.version
+	return p, binding, true
 }
 
 // Called with b.mu held immediately after publishing the immutable settings.
 // All paths register here before any asynchronous work, including a potentially
-// slow agent request. Do not acquire the manager or recording mutex here.
+// slow agent request. Lock order is b.mu then m.mu, never the recording lock.
 func (b *Broker) reconcileSSHPoliciesLocked() {
 	for key, s := range b.ssh {
-		if !s.policyCurrent(b.Directory) {
+		if _, ok := s.current(b.Directory); !ok {
 			s.cancel()
 			if s.listener != nil {
 				s.listener.Close()
@@ -98,23 +108,26 @@ func (b *Broker) reconcileSSHPoliciesLocked() {
 }
 
 func (s *sshSession) current(m *Manager) (publication, bool) {
-	select {
-	case <-s.done:
-		return publication{}, false
-	default:
-	}
-	if s.instance != "" && !s.policyCurrent(m) {
-		return publication{}, false
-	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	p := s.publicationLocked(m)
+	return p, p.Instance != "" && s.instance == p.Instance && s.version != "" &&
+		s.version == m.sshBindingLocked(s.destination, s.visitor).version
+}
+
+func (s *sshSession) publicationLocked(m *Manager) publication {
+	select {
+	case <-s.done:
+		return publication{}
+	default:
+	}
 	var p publication
 	m.visit(s.visitor, func(k string, d Desktop, g Grant) {
 		if d.Protocol == "ssh" && d.Control && g.Operator && cardID(k) == s.id {
 			p = m.publications[k]
 		}
 	})
-	return p, p.Instance != "" && (s.instance == "" || p.Instance == s.instance)
+	return p
 }
 
 func (s *sshSession) client() string {
@@ -143,15 +156,10 @@ func (b *Broker) IssueSSHWithPolicy(v Visitor, id string, done <-chan struct{}, 
 		return empty, ErrHidden
 	}
 	s := &sshSession{visitor: v, id: id, done: done, activated: make(chan struct{})}
-	p, ok := s.current(b.Directory)
+	p, binding, ok := s.bind(b.Directory)
 	if !ok || p.Auth == "agent" {
 		return empty, ErrHidden
 	}
-	d, err := b.Directory.cat.Publisher.destination(p.Spec)
-	if err != nil || !d.Control {
-		return empty, ErrHidden
-	}
-	binding := s.bind(b.Directory, d)
 	version := "off"
 	if binding.recording {
 		version = binding.version
@@ -159,7 +167,6 @@ func (b *Broker) IssueSSHWithPolicy(v Visitor, id string, done <-chan struct{}, 
 	if expected != "" && expected != version {
 		return empty, ErrSSHPolicyChanged
 	}
-	s.instance = p.Instance
 	cfg := b.Directory.cat.Publisher.SSH
 	if native && (cfg == nil || cfg.signer == nil || len(cfg.Ports) == 0) {
 		return empty, ErrHidden
@@ -217,24 +224,26 @@ func (b *Broker) watchSSH(key string, s *sshSession) {
 	}()
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
-	timer := time.NewTimer(time.Until(s.expires))
-	defer timer.Stop()
-	active := s.activated
+	// Menu selections are already consumed when registered. They need the
+	// same revocation checks, including while waiting for an agent signer.
+	var expires <-chan time.Time
+	if !s.menu {
+		timer := time.NewTimer(time.Until(s.expires))
+		defer timer.Stop()
+		expires = timer.C
+	}
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-s.done:
 			return
-		case <-timer.C:
+		case <-expires:
 			select {
 			case <-s.activated:
 			default:
 				return
 			}
-		case <-active:
-			timer.Stop()
-			active = nil
 		case <-tick.C:
 			if _, ok := s.current(b.Directory); !ok {
 				return

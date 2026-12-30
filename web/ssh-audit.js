@@ -298,7 +298,7 @@
     const box = el('detail');
     box.replaceChildren(node('p',join([stamp(e),'№'+e.seq,action(e),e.alert && 'Тревога']),'text-accent font-medium'));
     if (s.full && e.data?.command) box.append(node('pre',e.data.command));
-    if (e.message) box.append(node('p',e.message));
+    if (e.message) box.append(node(e.kind === 'policy' ? 'pre' : 'p',e.message));
     const extra = join([e.source,e.policy && 'Политика '+e.policy,e.data?.target,e.data?.auth,
       e.data?.cols && e.data?.rows && e.data.cols+' × '+e.data.rows,
       !e.message && Number.isInteger(e.data?.code) && 'Код выхода '+e.data.code]);

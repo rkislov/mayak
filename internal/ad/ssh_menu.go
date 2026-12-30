@@ -222,26 +222,21 @@ func (b *Broker) menu(ctx context.Context, v Visitor, t *sshgate.Terminal, remot
 func (b *Broker) registerMenuSSH(s *sshSession, c Card) (publication, string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	p, ok := s.current(b.Directory)
+	p, binding, ok := s.bind(b.Directory)
 	if !ok || b.closed || s.ctx.Err() != nil || c.Agent != (p.Auth == "agent") {
 		return publication{}, "", ErrHidden
 	}
-	d, err := b.Directory.cat.Publisher.destination(p.Spec)
-	if err != nil || !d.Control {
-		return publication{}, "", ErrHidden
-	}
-	binding := s.bind(b.Directory, d)
 	if c.Recording != binding.recording || c.Controlled != (binding.policy.Mode == "controlled") ||
 		binding.recording && c.SSHVersion != binding.version {
 		return publication{}, "", ErrSSHPolicyChanged
 	}
-	s.instance = p.Instance
 	close(s.activated)
 	key := "menu/" + rand.Text()
 	if b.ssh == nil {
 		b.ssh = make(map[string]*sshSession)
 	}
 	b.ssh[key] = s
+	b.sshWG.Go(func() { b.watchSSH(key, s) })
 	return p, key, nil
 }
 
@@ -250,15 +245,10 @@ func (b *Broker) menuHost(ctx context.Context, v Visitor, t *sshgate.Terminal, c
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	defer s.cancel()
 	defer func() { b.endSSH(s, result) }()
-	p, key, err := b.registerMenuSSH(s, c)
+	p, _, err := b.registerMenuSSH(s, c)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		b.mu.Lock()
-		delete(b.ssh, key)
-		b.mu.Unlock()
-	}()
 	stop := context.AfterFunc(s.ctx, func() { t.Close() })
 	defer stop()
 	dst := s.destination
@@ -294,23 +284,6 @@ func (b *Broker) menuHost(ctx context.Context, v Visitor, t *sshgate.Terminal, c
 		return ErrHidden
 	}
 	log.Printf("SSH · переход %q, подключение %s, личный ключ %t", v.Principal, c.ID, c.Agent)
-	// Recheck the publication and the local identity throughout the shell.
-	go func() {
-		ticker := time.NewTicker(500 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-s.ctx.Done():
-				return
-			case <-ticker.C:
-				if _, ok := s.current(b.Directory); !ok {
-					s.cancel()
-					shell.Close()
-					return
-				}
-			}
-		}
-	}()
 	return t.Relay(shell)
 }
 
