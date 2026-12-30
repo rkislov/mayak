@@ -184,3 +184,54 @@ func TestCancelActiveStream(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedDirectoryPolicy(t *testing.T) {
+	for _, cfg := range []Config{
+		{SPN: spn, Admins: user},
+		{SPN: spn, Directory: "catalog"},
+		{SPN: spn, Directory: "catalog", Admins: user, Viewers: user},
+		{SPN: spn, Directory: "catalog", Admins: user, AD: "other"},
+		{SPN: spn, Directory: "catalog", Admins: user, Policy: "policy"},
+		{SPN: spn, Policy: "policy", Viewers: user},
+		{SPN: spn, Policy: "policy", AD: "other"},
+	} {
+		if _, _, err := cfg.policy(9443, false); err == nil {
+			t.Errorf("accepted %+v", cfg)
+		}
+	}
+	cfg := Config{SPN: spn, Directory: "catalog", Admins: user, Viewers: "viewer@LAB.EXAMPLE"}
+	if _, roles, err := cfg.policy(9443, false); err != nil || len(roles) != 2 || roles[user] {
+		t.Fatal(roles, err)
+	}
+	cfg = Config{SPN: spn, Policy: "policy"}
+	for _, control := range []bool{false, true} {
+		if _, roles, err := cfg.policy(9443, control); err != nil || len(roles) != 0 {
+			t.Fatal("local grants in managed desktop mode", roles, err)
+		}
+	}
+}
+
+func TestDirectoryAdminIsIndependentOfControl(t *testing.T) {
+	s := service(time.Hour)
+	s.admins = map[string]bool{user: true}
+	h := s.Protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := Current(r)
+		if !ok || id.Admin != (id.Principal == user) || id.Admin == id.Operator {
+			t.Error(id)
+		}
+		w.WriteHeader(200)
+	}))
+	for _, token := range []string{"YQ==", "Yw=="} {
+		login := send(h, "GET", "/", "Negotiate "+token, nil, "")
+		if login.Code != 200 {
+			t.Fatal(login.Code)
+		}
+		cookie := login.Result().Cookies()[0]
+		if send(h, "PUT", "/api/directory", "", cookie, "https://other.example").Code != 403 {
+			t.Fatal("accepted foreign origin")
+		}
+		if send(h, "GET", "/api/directory", "", cookie, "").Code != 200 {
+			t.Fatal("session")
+		}
+	}
+}

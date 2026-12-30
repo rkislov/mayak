@@ -10,7 +10,7 @@ import urllib.request
 parser = argparse.ArgumentParser()
 parser.add_argument("url")
 parser.add_argument("principal")
-parser.add_argument("role", choices=["overview", "view", "control"])
+parser.add_argument("role", choices=["overview", "directory", "view", "control"])
 parser.add_argument("--ad", action="store_true", help="Check AD group sync and role in account tile")
 args = parser.parse_args()
 target = urllib.parse.urlsplit(args.url)
@@ -74,8 +74,28 @@ try:
     for width in (390, 1360):
         call(session + "/window/rect", {"width": width, "height": 900})
         assert js("return document.documentElement.scrollWidth <= innerWidth")
-    if args.role == "overview":
+    if args.role == "directory":
+        js("document.querySelector('#open-directory').click()")
+        wait_for("document.querySelector('#editor')?.disabled === false")
+        js("document.querySelector('#check-ad').click()")
+        wait_for("!document.querySelector('#editor').disabled")
+        assert 'Подключение проверено' in js("return document.querySelector('#check-result').innerText")
+        assert js("return !!document.querySelector('#groups [data-guid]')")
+        assert js("return document.querySelectorAll('#targets button').length > 0")
+        assert js("return document.querySelector('#review').disabled")
+        for width in (390, 1360):
+            call(session + "/window/rect", {"width": width, "height": 900})
+            assert js("return document.documentElement.scrollWidth <= innerWidth")
+        # Try a draft and discard it without changing access on the server.
+        js("document.querySelector('#enabled').click()")
+        assert not js("return document.querySelector('#review').disabled")
+        js("document.querySelector('#reset').click()")
+        wait_for("!document.querySelector('#editor').disabled")
+        assert js("return document.querySelector('#review').disabled")
+    elif args.role == "overview":
         assert js("return !document.body.innerText.includes('Администратор')")
+        assert not js("return !!document.querySelector('#open-directory')")
+        assert js("return fetch('/api/directory').then(r=>r.status)") in (403, 404)
         original = js("return document.querySelector('input:checked').id")
         choice = "night" if original != "night" else "sea"
         for theme in (choice, original):

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"flag"
 	"fmt"
@@ -9,8 +10,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/rkislov/mayak/internal/ad"
 	"github.com/rkislov/mayak/internal/webauth"
 	"github.com/rkislov/mayak/web"
 )
@@ -51,6 +54,17 @@ func main() {
 		log.Fatal(err)
 	}
 	srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}}
+	if auth.Directory != "" {
+		_, realm, _ := strings.Cut(auth.SPN, "@")
+		manager, err := ad.OpenManager(auth.Directory, realm)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err = manager.Start(context.Background()); err != nil {
+			log.Fatal(err)
+		}
+		srv.Handler = web.WithDirectory(srv.Handler, manager)
+	}
 	srv.Handler = sso.Protect(srv.Handler)
 	log.Printf("Обзор сеансов https://%s/ · Kerberos", sso.Host)
 	log.Fatal(srv.ListenAndServeTLS("", ""))

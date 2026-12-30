@@ -16,6 +16,7 @@ import (
 type Identity struct {
 	Principal string
 	Operator  bool
+	Admin     bool
 	ObjectID  string
 	Synced    time.Time
 	done      <-chan struct{}
@@ -49,6 +50,7 @@ type session struct {
 type Service struct {
 	Host        string
 	roles       map[string]bool
+	admins      map[string]bool
 	grants      map[string]ad.Grant
 	synced      time.Time
 	unavailable bool
@@ -96,7 +98,7 @@ func (s *Service) start(w http.ResponseWriter, t ticket) *session {
 	}
 	token := rand.Text()
 	ctx, cancel := context.WithTimeout(context.Background(), ttl)
-	id := Identity{Principal: t.principal, Operator: grant.Operator, ObjectID: grant.ID, done: ctx.Done()}
+	id := Identity{Principal: t.principal, Admin: s.admins[t.principal], Operator: grant.Operator, ObjectID: grant.ID, done: ctx.Done()}
 	v := &session{user: id, ctx: ctx, cancel: cancel, expires: grant.Expires}
 	s.sessions[token] = v
 	context.AfterFunc(ctx, func() {

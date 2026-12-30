@@ -31,6 +31,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/rkislov/mayak/internal/ad"
 	"github.com/rkislov/mayak/internal/desktop"
 	"github.com/rkislov/mayak/internal/webauth"
 )
@@ -177,6 +178,7 @@ func main() {
 	var handler http.Handler
 	var url string
 	if webAuth.Enabled() {
+		webAuth.Scope = ad.Scope{Protocol: protocol, Target: flag.Arg(1), User: *user, Domain: *domain}
 		sso, err := webAuth.Open(*port, *control, pair)
 		if err != nil {
 			log.Fatal(err)

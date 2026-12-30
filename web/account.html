@@ -1,6 +1,9 @@
+{{if .Admin}}<a id="open-directory" class="tile choice text-accent" href="/directory">
+<svg class="size-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/></svg>
+Active Directory</a>{{end}}
 <form id="account" class="tile max-w-full flex items-center gap-2 p-1 pl-4" method="post" action="/logout">
 <div class="min-w-0">
- <span class="flex items-center gap-1.5 text-xs text-accent font-semibold"><span class="size-2 rounded-full bg-accent"></span>Kerberos{{if .ObjectID}} · AD · {{if .Operator}}Управление{{else}}Просмотр{{end}}{{end}}</span>
+ <span class="flex items-center gap-1.5 text-xs text-accent font-semibold"><span class="size-2 rounded-full bg-accent"></span>Kerberos{{if .Admin}} · Администратор{{end}}{{if .ObjectID}} · AD · {{if .Operator}}Управление{{else}}Просмотр{{end}}{{end}}</span>
  <bdi id="principal" data-profile="{{.Profile}}" class="block max-w-56 truncate text-sm font-medium" title="{{.Principal}}">{{.Principal}}</bdi>
  {{if .ObjectID}}<span class="block text-xs text-muted">Сверка AD <time id="ad-sync" datetime="{{.Synced.Format "2006-01-02T15:04:05Z"}}">{{.Synced.Format "15:04:05"}} UTC</time></span>{{end}}
 </div>

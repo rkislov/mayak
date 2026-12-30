@@ -37,6 +37,14 @@ func source() *Source {
 	return &Source{base: "DC=lab,DC=example", realm: realm, groups: map[string]bool{guid(1): false, guid(2): true}}
 }
 
+func (s *Source) read(ctx context.Context, search func(*ldap.SearchRequest) (*ldap.SearchResult, error)) (map[string]Grant, error) {
+	g, err := readGraph(ctx, s.base, search)
+	if err != nil {
+		return nil, err
+	}
+	return g.resolve(s.realm, s.groups, time.Now())
+}
+
 func TestGroupPaths(t *testing.T) {
 	for _, tc := range []struct {
 		name            string

@@ -50,20 +50,6 @@ func Open(path, realm string, control bool) (*Source, error) {
 }
 
 func (c config) source(realm string, control bool) (*Source, error) {
-	host, port, err := net.SplitHostPort(c.Server)
-	n, e := strconv.ParseUint(port, 10, 16)
-	dom := strings.ToLower(realm)
-	if err != nil || e != nil || n == 0 || !strings.HasSuffix(strings.ToLower(host), "."+dom) || strings.ContainsAny(host, " /\\@*") {
-		return nil, errors.New("для LDAPS нужен адрес контроллера домена HTTP-службы в формате FQDN:порт")
-	}
-	user, domain, _ := strings.Cut(c.Reader, "@")
-	if user == "" || !strings.EqualFold(domain, realm) || !filepath.IsAbs(c.PasswordFile) {
-		return nil, errors.New("укажите reader в виде user@domain и абсолютный путь password_file")
-	}
-	interval, err := time.ParseDuration(c.Interval)
-	if err != nil || interval < 5*time.Second || interval > 15*time.Minute {
-		return nil, errors.New("допустимый интервал синхронизации AD от 5s до 15m")
-	}
 	if (len(c.Control) > 0) != control || len(c.Control)+len(c.View) == 0 {
 		return nil, errors.New("нужны группы доступа AD, для control_groups обязателен -control и наоборот")
 	}
@@ -77,6 +63,24 @@ func (c config) source(realm string, control bool) (*Source, error) {
 			}
 			groups[id] = i == 1
 		}
+	}
+	return c.connection(realm, groups)
+}
+
+func (c config) connection(realm string, groups map[string]bool) (*Source, error) {
+	host, port, err := net.SplitHostPort(c.Server)
+	n, e := strconv.ParseUint(port, 10, 16)
+	dom := strings.ToLower(realm)
+	if err != nil || e != nil || n == 0 || !strings.HasSuffix(strings.ToLower(host), "."+dom) || strings.ContainsAny(host, " /\\@*") {
+		return nil, errors.New("для LDAPS нужен адрес контроллера домена HTTP-службы в формате FQDN:порт")
+	}
+	user, domain, _ := strings.Cut(c.Reader, "@")
+	if user == "" || !strings.EqualFold(domain, realm) || !filepath.IsAbs(c.PasswordFile) {
+		return nil, errors.New("укажите reader в виде user@domain и абсолютный путь password_file")
+	}
+	interval, err := time.ParseDuration(c.Interval)
+	if err != nil || interval < 5*time.Second || interval > 15*time.Minute {
+		return nil, errors.New("допустимый интервал синхронизации AD от 5s до 15m")
 	}
 	ca, err := os.ReadFile(c.CA)
 	roots := x509.NewCertPool()

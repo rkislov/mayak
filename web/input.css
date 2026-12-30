@@ -36,3 +36,21 @@
  details[open] .arrow{transform:rotate(90deg)}
  svg{flex-shrink:0}
 }
+@source "./directory.html";
+@source "./directory.js";
+@layer components{
+ #directory button:disabled{@apply opacity-45 cursor-not-allowed;}
+ #directory button:focus-visible,#directory input:focus-visible,#directory select:focus-visible{@apply outline-2 outline-offset-2 outline-accent;}
+ .ad-toggle{@apply inline-block w-11 rounded-full bg-muted p-1 transition-colors;}
+ .ad-toggle::after{content:"";@apply block bg-white rounded-full size-5 transition-transform;}
+ input:checked + .ad-toggle::after{@apply translate-x-4;}
+ .ad-label{@apply grid gap-2 text-sm font-medium min-w-0;}
+ .ad-field{@apply rounded-xl border border-line p-3 text-sm w-full min-w-0 font-normal text-ink; background:var(--card)}
+ .ad-primary{@apply bg-accent; color:var(--card)}
+ .ad-target{@apply flex gap-3 items-center rounded-2xl p-3 text-left border border-line min-w-0 cursor-pointer;}
+ .ad-target[aria-pressed=true]{@apply bg-soft text-accent border-accent;}
+ .ad-roles{@apply flex gap-0.5 p-1 rounded-xl shrink-0; background:var(--bg)}
+ .ad-roles button{@apply flex-auto cursor-pointer rounded-lg py-2 px-2.5 text-xs font-medium text-muted;}
+ .ad-roles [aria-pressed=true]{@apply bg-accent shadow-xs; color:var(--card)}
+ .ad-roles [aria-pressed=true]:first-child{background:var(--card);color:var(--ink)}
+}

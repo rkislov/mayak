@@ -16,7 +16,7 @@ import (
 	"github.com/rkislov/mayak/internal/webauth"
 )
 
-//go:embed index.html account.html mayak.css theme.js desktop.html desktop.js
+//go:embed index.html account.html mayak.css theme.js desktop.html desktop.js directory.html directory.js
 var assets embed.FS
 
 func valid(theme string) bool {
@@ -55,7 +55,7 @@ func Preview(dir, profile string) http.Handler {
 	for _, file := range []string{"mayak.css", "theme.js"} {
 		mux.Handle("GET /"+file, http.FileServerFS(assets))
 	}
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+	render := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		theme, err := os.ReadFile(themePath(r))
 		if err != nil && !os.IsNotExist(err) {
@@ -63,6 +63,11 @@ func Preview(dir, profile string) http.Handler {
 			return
 		}
 		html := string(page)
+		if r.URL.Path == "/directory" {
+			fragment, _ := assets.ReadFile("directory.html")
+			head, _, _ := strings.Cut(html, "<!--overview-->")
+			html = strings.Replace(head, "Маяк · Обзор", "Маяк · Active Directory", 1) + string(fragment)
+		}
 		if valid(string(theme)) {
 			html = strings.Replace(html, `id="sea" checked`, `id="sea"`, 1)
 			id := `id="` + string(theme) + `"`
@@ -70,6 +75,14 @@ func Preview(dir, profile string) http.Handler {
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		io.WriteString(w, withAccount(r, html))
+	}
+	mux.HandleFunc("GET /{$}", render)
+	mux.HandleFunc("GET /directory", func(w http.ResponseWriter, r *http.Request) {
+		if !admin(r) {
+			http.NotFound(w, r)
+			return
+		}
+		render(w, r)
 	})
 	mux.HandleFunc("PUT /theme", func(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 5))

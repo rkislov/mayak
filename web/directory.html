@@ -1,0 +1,79 @@
+<main id="directory" class="grid gap-5">
+ <div class="flex flex-wrap items-end justify-between gap-4">
+  <div>
+   <a class="inline-flex items-center gap-1 text-sm font-medium text-accent" href="/"><svg class="size-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>Обзор сеансов</a>
+   <h1 class="text-3xl font-semibold tracking-tight mt-1">Active Directory</h1>
+  </div>
+  <div class="flex flex-wrap items-center gap-3">
+   <div><p class="text-sm font-semibold" id="health">Загрузка настроек…</p>
+   <p class="text-xs text-muted mt-0.5" id="last"></p></div>
+   <button id="sync" class="tile choice text-accent" disabled><svg viewBox="0 0 24 24" class="size-4 stroke-2 stroke-current fill-none"><path d="M21 4v6h-6M3 20v-6h6M4 10A8.3 8.3 0 0 1 19 7l2 3M3 14l2 3a8.3 8.3 0 0 0 15-3"/></svg>Сверить сейчас</button>
+  </div>
+ </div>
+ <div id="warning" class="tile p-5 text-sm" role="alert" hidden></div>
+ <fieldset id="editor" class="grid gap-5 lg:grid-cols-[340px_minmax(0,1fr)] items-start min-w-0" disabled>
+  <section class="tile p-5 sm:p-6 grid gap-5 min-w-0">
+   <div class="flex items-center justify-between gap-2">
+    <h2 class="text-lg font-semibold">Синхронизация</h2>
+    <label class="relative cursor-pointer flex">
+     <input id="enabled" class="sr-only peer" type="checkbox" role="switch" aria-label="Синхронизация AD">
+     <span class="ad-toggle peer-checked:bg-accent peer-focus-visible:outline-2"></span>
+    </label>
+   </div>
+   <div class="flex items-center gap-3 rounded-2xl bg-soft p-3 text-accent">
+    <svg class="size-6 fill-none stroke-current stroke-[1.7]" viewBox="0 0 24 24"><use href="#check"/></svg>
+    <div class="min-w-0"><bdi class="block font-semibold text-sm break-all" id="domain"></bdi><p class="text-xs">LDAPS с проверкой сертификата</p></div>
+   </div>
+   <label class="ad-label">Подключение
+    <select id="connection" class="ad-field"></select>
+   </label>
+   <div class="text-sm min-w-0">
+    <p class="text-muted">Учётная запись чтения</p>
+    <bdi id="reader" class="block font-medium break-all mt-1"></bdi>
+   </div>
+   <label class="ad-label">Период сверки
+    <span class="flex items-center gap-3"><input id="seconds" class="ad-field" type="number" min="5" max="900" required inputmode="numeric"><span class="text-muted font-normal">секунд</span></span>
+    <span class="text-xs text-muted font-normal">От 5 до 900 секунд</span>
+   </label>
+   <button id="check-ad" class="choice bg-soft text-accent w-full">Проверить и загрузить группы</button>
+   <p class="text-xs text-muted" id="check-result" role="status">Пароль и сертификат заданы на сервере.</p>
+  </section>
+  <section class="tile min-w-0 p-5 sm:p-6">
+   <h2 class="text-lg font-semibold">Доступ к рабочим столам</h2>
+   <p class="text-sm text-muted mt-1">Управление включает просмотр. «Нет» снимает права только у выбранной группы. Доступ через другие группы сохраняется.</p>
+   <div id="targets" role="group" aria-label="Рабочие столы" class="grid sm:grid-cols-2 gap-3 my-5"></div>
+   <div class="flex flex-wrap gap-3 items-center mb-3">
+    <div class="relative flex-1 min-w-40">
+     <svg class="size-4 absolute top-3.5 left-3.5 fill-none stroke-2 stroke-current text-muted" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+     <input id="search-group" class="ad-field pl-10" type="search" placeholder="Название группы или GUID" aria-label="Поиск группы">
+    </div>
+    <label class="inline-flex items-center gap-2 text-sm text-muted cursor-pointer"><input id="assigned" type="checkbox" class="size-4 accent-accent">Назначенные</label>
+   </div>
+   <div class="flex flex-wrap justify-between items-center py-2 text-xs font-medium text-muted gap-1">
+    <span id="group-count"></span><span id="permissions"></span>
+   </div>
+   <div id="groups"></div>
+   <div id="pages" class="flex items-center justify-between gap-2 pt-3" hidden>
+    <button id="previous" class="choice bg-soft text-accent">Назад</button>
+    <span id="page" class="text-sm text-muted"></span>
+    <button id="next" class="choice bg-soft text-accent">Далее</button>
+   </div>
+  </section>
+ </fieldset>
+ <div class="tile sticky bottom-3 z-10 p-3 sm:pl-6 flex items-center flex-wrap justify-end gap-3">
+  <p id="feedback" role="status" class="text-sm mr-auto max-sm:w-full"></p>
+  <button id="reset" class="choice" disabled>Отменить</button>
+  <button id="review" class="choice ad-primary" disabled>Проверить изменения</button>
+ </div>
+ <dialog id="confirm" class="tile m-auto w-[min(94vw,480px)] text-ink p-6 backdrop:bg-black/40" aria-labelledby="modal-heading">
+  <h2 id="modal-heading" class="text-xl font-semibold">Применить изменения?</h2>
+  <p id="impact" class="mt-3 text-sm text-muted"></p>
+  <div id="totals" class="grid gap-3 my-5"></div>
+  <div class="flex gap-2 justify-end flex-wrap">
+   <button id="cancel" class="choice" autofocus>Вернуться</button>
+   <button id="apply" class="choice ad-primary">Сохранить</button>
+  </div>
+ </dialog>
+</main>
+<script defer src="/directory.js"></script>
+</div></body></html>

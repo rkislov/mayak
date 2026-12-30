@@ -20,6 +20,8 @@ import (
 // Config is opt-in. A partial configuration must never select the legacy UI.
 type Config struct {
 	SPN, Keytab, Viewers, Operators, AD string
+	Directory, Admins, Policy           string
+	Scope                               ad.Scope
 	requested                           bool
 }
 
@@ -39,12 +41,16 @@ func (c *Config) Flags(fs *flag.FlagSet, desktop bool) {
 	add("web-ad", &c.AD, "JSON с настройками LDAPS и objectGUID групп безопасности AD")
 	add("web-viewers", &c.Viewers, "Имена user@REALM через запятую для доступа к интерфейсу")
 	if desktop {
+		add("web-policy", &c.Policy, "Сокет службы прав AD из mayak-control")
 		add("web-operators", &c.Operators, "Имена user@REALM через запятую для управления с -control")
+	} else {
+		add("web-directory", &c.Directory, "Серверный список подключений AD и рабочих столов")
+		add("web-admins", &c.Admins, "Администраторы AD в Маяке, user@REALM через запятую")
 	}
 }
 
 func (c Config) Enabled() bool {
-	return c.requested || c.SPN != "" || c.Keytab != "" || c.Viewers != "" || c.Operators != "" || c.AD != ""
+	return c.requested || c.SPN != "" || c.Keytab != "" || c.Viewers != "" || c.Operators != "" || c.AD != "" || c.Admins != "" || c.Directory != "" || c.Policy != ""
 }
 
 var dns = regexp.MustCompile(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
@@ -56,14 +62,21 @@ func (c Config) policy(port int, control bool) (string, map[string]bool, error) 
 	if !ok || !httpService || !dns.MatchString(host) || host != strings.ToLower(host) || len(host) > 253 || !dns.MatchString(realm) || realm != strings.ToUpper(realm) || len(realm) > 253 || port < 1 || port > 65535 {
 		return "", nil, errors.New("для SSO укажите -web-spn HTTP/host.example.org@EXAMPLE.ORG и корректный порт")
 	}
+	managed := c.Directory != ""
+	if managed != (c.Admins != "") || managed && (control || c.AD != "" || c.Operators != "" || c.Policy != "") {
+		return "", nil, errors.New("для управления AD нужны -web-directory и -web-admins на сервере обзора")
+	}
+	if c.Policy != "" && (c.AD != "" || c.Operators != "" || c.Viewers != "") {
+		return "", nil, errors.New("режим -web-policy несовместим с локальными списками прав")
+	}
 	if c.AD != "" && (c.Operators != "" || c.Viewers != "") {
 		return "", nil, errors.New("укажите группы -web-ad или списки пользователей по отдельности")
 	}
-	if c.AD == "" && (c.Operators != "") != control {
+	if c.AD == "" && c.Policy == "" && (c.Operators != "") != control {
 		return "", nil, errors.New("в режиме SSO параметры -control и -web-operators нужны вместе")
 	}
 	allowed := make(map[string]bool)
-	for i, list := range []string{c.Viewers, c.Operators} {
+	for i, list := range []string{c.Viewers, c.Operators, c.Admins} {
 		if list == "" {
 			continue
 		}
@@ -76,7 +89,7 @@ func (c Config) policy(port int, control bool) (string, map[string]bool, error) 
 			allowed[principal] = i == 1
 		}
 	}
-	if len(allowed) == 0 && c.AD == "" {
+	if len(allowed) == 0 && c.AD == "" && c.Policy == "" {
 		return "", nil, errors.New("укажите разрешённых пользователей в -web-viewers или -web-operators")
 	}
 	if port != 443 {
@@ -111,8 +124,21 @@ func (c Config) Open(port int, control bool, pair tls.Certificate) (*Service, er
 		return nil, err
 	}
 	s := &Service{Host: host, roles: roles, accept: accept, cookie: fmt.Sprintf("__Host-mayak-%d", port), sessions: make(map[string]*session)}
+	_, realm, _ := strings.Cut(c.SPN, "@")
+	if c.Directory != "" {
+		s.admins = make(map[string]bool)
+		for _, principal := range strings.Split(c.Admins, ",") {
+			s.admins[principal] = true
+		}
+	}
+	if c.Policy != "" {
+		get, err := ad.PolicyClient(c.Policy, c.Scope, realm)
+		if err != nil {
+			return nil, err
+		}
+		s.follow(get, control)
+	}
 	if c.AD != "" {
-		_, realm, _ := strings.Cut(c.SPN, "@")
 		src, err := ad.Open(c.AD, realm, control)
 		if err != nil {
 			return nil, err
