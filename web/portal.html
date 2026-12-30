@@ -481,6 +481,13 @@
       <p id="ssh-settings-description" class="text-xs text-muted mt-2"></p>
      </fieldset>
      <div id="ssh-settings-strict" class="grid gap-4">
+      <button id="ssh-settings-catalog-open" class="flex items-center justify-between gap-3 p-3 text-left rounded-xl bg-soft text-accent cursor-pointer" aria-haspopup="dialog">
+       <span>
+        <span class="block text-sm font-semibold">Каталог операций SSH</span>
+        <span class="block text-xs mt-1">Команды и допустимые параметры</span>
+       </span>
+       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+      </button>
       <button id="ssh-settings-rules-open" class="flex items-center justify-between gap-3 p-3 text-left rounded-xl bg-soft text-accent cursor-pointer" aria-haspopup="dialog">
        <span>
         <span class="block text-sm font-semibold">Правила команд для пользователей и групп AD</span>
@@ -546,6 +553,65 @@
    <p id="ssh-settings-status" class="text-sm text-muted flex-1 min-w-0 break-words" role="status"></p>
    <button id="ssh-settings-reload" class="choice text-accent">Обновить</button>
    <button id="ssh-settings-save" class="choice ad-primary" disabled>Сохранить</button>
+  </footer>
+ </dialog>
+ <dialog id="ssh-settings-catalog" class="tile text-ink backdrop:bg-black/50 m-auto" aria-labelledby="ssh-settings-catalog-title">
+  <header class="flex gap-3 items-center p-4 sm:px-6">
+   <div class="mr-auto min-w-0">
+    <h2 class="text-lg sm:text-xl font-semibold tracking-tight" id="ssh-settings-catalog-title">Каталог операций SSH</h2>
+    <p class="text-xs text-muted mt-1 break-all" id="ssh-settings-catalog-target"></p>
+   </div>
+   <button id="ssh-settings-catalog-done" class="choice ad-primary" autofocus>Готово</button>
+  </header>
+  <div id="ssh-settings-catalog-body">
+   <aside class="tile p-4 min-w-0 min-h-0 flex flex-col gap-3">
+    <div class="flex items-center justify-between gap-2">
+     <h3 id="ssh-settings-catalog-count" class="text-sm font-semibold"></h3>
+     <button id="ssh-settings-catalog-new" class="choice text-accent bg-soft">+ Добавить</button>
+    </div>
+    <input id="ssh-settings-catalog-search" type="search" class="ad-field" aria-label="Поиск операций" placeholder="Команда или назначение" autocomplete="off" spellcheck="false">
+    <div id="ssh-settings-catalog-list" class="grid content-start gap-2 min-h-0 overflow-auto"></div>
+   </aside>
+   <section id="ssh-settings-catalog-panel" class="tile p-4 sm:p-5 min-w-0 overflow-auto">
+    <div class="flex flex-wrap items-start gap-3 justify-between">
+     <div class="min-w-0">
+      <h3 id="ssh-settings-op-title" class="font-mono font-semibold text-xl break-all"></h3>
+      <p id="ssh-settings-op-description" class="text-sm text-muted mt-1"></p>
+     </div>
+     <button id="ssh-settings-op-delete" class="choice">Удалить</button>
+    </div>
+    <label id="ssh-settings-op-new" class="grid gap-1 mt-4">
+     <span class="text-sm font-semibold">Имя операции</span>
+     <input id="ssh-settings-op-name" class="ad-field font-mono" placeholder="ops-health" autocomplete="off" spellcheck="false" maxlength="48">
+     <span class="text-xs text-muted">Начните с ops- и строчной латинской буквы. Затем можно добавить цифры и дефисы.</span>
+    </label>
+    <label class="ssh-setting-option mt-4">
+     <input type="checkbox" id="ssh-settings-op-enabled" autocomplete="off">
+     <span><span class="block text-sm font-semibold">Разрешить на сервере</span>
+     <span id="ssh-settings-op-scope" class="block text-xs mt-1"></span></span>
+    </label>
+    <h4 class="text-sm font-semibold mt-5">Допустимые варианты запуска</h4>
+    <p id="ssh-settings-op-help" class="text-xs text-muted mt-1 mb-3"></p>
+    <div id="ssh-settings-op-options" class="grid gap-2 sm:grid-cols-2"></div>
+    <label id="ssh-settings-op-input" class="grid min-w-0 gap-1.5 mt-3">
+     <span class="text-sm font-medium">Параметры, по одному варианту на строку</span>
+     <textarea id="ssh-settings-op-args" class="ad-field font-mono text-sm resize-y" rows="4" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+    </label>
+    <div class="p-4 mt-4 bg-soft text-accent rounded-xl">
+     <h4 class="text-xs font-semibold" id="ssh-settings-op-preview-title"></h4>
+     <pre class="text-sm mt-2 whitespace-pre-wrap break-all" id="ssh-settings-op-preview"></pre>
+    </div>
+    <details id="ssh-settings-op-details" class="mt-4 text-sm">
+     <summary class="cursor-pointer font-semibold">Установка на Linux</summary>
+     <p id="ssh-settings-op-install" class="mt-2 text-muted break-words"></p>
+     <pre id="ssh-settings-op-manifest" class="mt-2 font-mono whitespace-pre-wrap break-all"></pre>
+    </details>
+    <button id="ssh-settings-op-create" class="choice ad-primary mt-4">Добавить в каталог</button>
+   </section>
+  </div>
+  <footer class="p-4 sm:px-6 flex items-center justify-between gap-3">
+   <p class="text-sm text-muted" id="ssh-settings-catalog-status" role="status"></p>
+   <button id="ssh-settings-catalog-back" class="choice shrink-0">Отмена</button>
   </footer>
  </dialog>
  <dialog id="ssh-settings-rules" class="tile text-ink backdrop:bg-black/50 m-auto" aria-labelledby="ssh-settings-rules-title">

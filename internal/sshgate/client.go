@@ -152,7 +152,7 @@ func openConfigured(ctx context.Context, t Target, cols, rows int, cfg *ssh.Clie
 		if err := t.Policy.Validate(); err != nil {
 			return nil, err
 		}
-		policy = Policy{Mode: t.Policy.Mode, Allow: slices.Clone(t.Policy.Allow),
+		policy = Policy{Mode: t.Policy.Mode, Catalog: t.Policy.Catalog.Clone(), Allow: slices.Clone(t.Policy.Allow),
 			Deny: slices.Clone(t.Policy.Deny), Alert: slices.Clone(t.Policy.Alert)}
 	}
 	addr := t.Address

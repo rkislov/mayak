@@ -68,6 +68,7 @@ func (m *Manager) sshBindingLocked(d destination, v Visitor) sshBinding {
 	key := sshgate.Policy{Mode: p.Mode, Allow: ordered(p.Allow), Deny: ordered(p.Deny), Alert: ordered(p.Alert)}
 	// An explicit denial has priority regardless of the allow checkbox.
 	key.Allow = slices.DeleteFunc(key.Allow, func(name string) bool { return slices.Contains(key.Deny, name) })
+	key.Catalog = p.Catalog.Effective(key.Allow)
 	raw, _ := json.Marshal(struct {
 		Recording bool
 		Policy    sshgate.Policy

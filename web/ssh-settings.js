@@ -29,6 +29,7 @@
         target:server.target, mode:server.mode,
         reviewers:[...server.reviewers].sort(), groups:[...server.groups].sort(),
         allow:server.mode === 'controlled' ? [...server.allow] : [],
+        catalog:server.mode === 'controlled' ? catalogEntries(server) : [],
         deny:server.mode === 'controlled' ? names(server.deny) : [],
         commandRules:server.mode === 'controlled' ? server.commandRules.map(({kind,subject,allow,deny}) =>
           ({kind,subject,allow:[...allow],deny:names(deny)})) : [],
@@ -294,7 +295,7 @@
         rule.obsolete ? 'Учётная запись изменилась. Команды для этого логина заблокированы. Проверьте владельца перед повторным назначением.' : '');
       el('rule-deny').value = rule.deny;
       el('rule-allow').replaceChildren();
-      for (const {name,usage} of state.operations) {
+      for (const {name,usage} of operations(server)) {
         const caption = server.allow.has(name) ? usage : 'Нет в разрешениях сервера';
         el('rule-allow').append(checkbox(name,name,caption,rule.allow,updateRule));
       }
@@ -335,6 +336,183 @@
     showRule(state.rule);
   };
 
+  // A separate draft keeps Cancel local to this dialog. The settings PUT pins
+  // every enabled variant, including defaults, to this exact server.
+  const catalog = el('catalog');
+  function operations(server) {
+    const builtins = new Map(state.operations.map(t => [t.name,t]));
+    for (const name of server.catalog.keys())
+      if (!builtins.has(name)) builtins.set(name,{name,title:'Своя операция',custom:true});
+    return [...builtins.values()].map(template => {
+      const variants = server.catalog.get(template.name) || template.variants || [];
+      let usage = variants.map(v => v || 'без параметров').join(' · ');
+      if (usage.length > 65) usage = 'Вариантов запуска · '+variants.length;
+      return {...template,options:template.variants,variants,usage:usage || 'Указать службу в каталоге'};
+    });
+  }
+  function catalogEntries(server) {
+    return operations(server).filter(o => server.allow.has(o.name) || server.catalog.has(o.name))
+      .map(o => ({name:o.name,variants:[...o.variants].sort()})).sort((a,b) => a.name.localeCompare(b.name));
+  }
+  function showAllow(server) {
+    const box = el('allow');
+    box.replaceChildren();
+    for (const op of operations(server)) {
+      if (!op.variants.length) continue;
+      box.append(checkbox(op.name,op.name,op.usage,server.allow,update));
+    }
+  }
+  function closeCatalog() {
+    catalog.close();
+    if (state) state.draft = null;
+    for (const id of ['catalog-list','op-options']) el(id).replaceChildren();
+    for (const id of ['catalog-search','op-name','op-args']) el(id).value = '';
+    for (const id of ['catalog-target','op-title','op-preview','op-manifest','op-install','catalog-status']) put(id,'');
+  }
+  const typed = op => op.custom || op.name === 'systemctl';
+  function draftError(op) {
+    const d = state.draft;
+    if (op.custom && !/^ops-[a-z][a-z0-9-]{0,43}$/.test(op.name)) return 'Укажите имя в формате ops-health.';
+    if (d.items.some(other => other !== op && other.name === op.name)) return 'Это имя уже занято.';
+    if (!op.variants.length && (op.enabled || op.name !== 'systemctl')) return 'Выберите хотя бы один вариант запуска.';
+    if (op.variants.length > 32) return 'Допускается до 32 вариантов запуска.';
+    if (new Set(op.variants).size !== op.variants.length) return 'Уберите повторяющиеся варианты.';
+    for (const variant of op.variants) {
+      if (op.name.length+variant.length+1>128) return 'Команда с параметрами должна занимать до 128 знаков.';
+      if (op.name === 'systemctl' && !/^(is-active|is-enabled|is-failed) [A-Za-z0-9_][A-Za-z0-9_.@-]{0,62}\.service$/.test(variant))
+        return 'Укажите действие и имя службы, например is-active nginx.service.';
+      if (op.custom && variant && (variant.split(' ').length>6 ||
+          variant.split(' ').some(word => !/^[A-Za-z0-9_+-][A-Za-z0-9_+.-]{0,47}$/.test(word))))
+        return 'До шести слов по 48 знаков. Используйте латинские буквы, цифры, дефис, плюс, подчёркивание и точку внутри слова.';
+    }
+    return '';
+  }
+  function listOperations() {
+    const d = state.draft, box = el('catalog-list'), scroll = box.scrollTop;
+    const search = el('catalog-search').value.trim().toLowerCase();
+    box.replaceChildren();
+    put('catalog-count','Выбрано · '+d.items.filter(o => o.enabled).length);
+    for (const op of d.items) {
+      if (search && !(op.name+' '+op.title).toLowerCase().includes(search)) continue;
+      const button = node('button','','ssh-setting-node');
+      button.dataset.operation = op.name;
+      button.dataset.error = String(!!draftError(op));
+      button.setAttribute('aria-pressed',String(op === d.current));
+      const line = node('span','','flex flex-wrap gap-2 justify-between items-center');
+      line.append(node('bdi',op.name,'font-mono font-semibold text-sm'));
+      if (op.enabled) line.append(node('small','✓ '+op.variants.length,'ssh-setting-count'));
+      button.append(line,node('span',op.title,'block text-muted text-xs mt-1'));
+      button.onclick = () => selectOperation(op);
+      box.append(button);
+    }
+    if (!box.childElementCount) box.append(node('p','Ничего не найдено.','text-sm text-muted'));
+    box.scrollTop = scroll;
+  }
+  function preview() {
+    const d = state.draft, op = d.current;
+    const server = commandServer();
+    const denied = names(server.deny).includes(op.name);
+    const error = draftError(op);
+    const invalid = d.items.find(item => draftError(item));
+    const message = error || (invalid ? invalid.name+' · '+draftError(invalid) : '');
+    const active = op.enabled && !denied;
+    put('op-scope',denied ? 'Общий запрет сервера имеет приоритет.' :
+      'Дополнительные ограничения для пользователей и групп AD сохраняются.');
+    put('op-preview-title',active ? 'Доступно до применения персональных правил' : 'Предпросмотр · операция выключена или запрещена');
+    put('op-preview',error ? 'Проверьте параметры' : op.variants.map(v => [op.name,v].filter(Boolean).join(' ')).join('\n') || 'Нет вариантов');
+    put('op-install','Исполняемый файл /usr/local/libexec/mayak/'+op.name+
+      '. Установите разрешение от root в /etc/mayak/ssh-operations.d/'+op.name+'.json');
+    put('op-manifest',error ? '' : JSON.stringify({name:op.name,variants:op.variants},null,2));
+    el('catalog-status').dataset.error = String(!!message);
+    put('catalog-status',message || (d.creating ? 'Добавьте новую операцию в каталог.' : 'После нажатия «Готово» сохраните настройки аудита.'));
+    el('catalog-done').disabled = !!message || d.creating;
+    el('op-create').disabled = !!error;
+    listOperations();
+  }
+  function selectOperation(op,scroll = true) {
+    const d = state.draft;
+    d.current = op;
+    d.creating = !d.items.includes(op);
+    el('op-new').hidden = el('op-create').hidden = !d.creating;
+    el('op-delete').hidden = !op.custom || d.creating;
+    el('op-details').hidden = !op.custom;
+    el('op-details').open = false;
+    el('op-name').value = op.name;
+    put('op-title',d.creating ? 'Новая операция' : op.name);
+    put('op-description',op.title);
+    el('op-enabled').checked = op.enabled;
+    el('op-input').hidden = !typed(op);
+    el('op-args').value = typed(op) ? op.variants.filter(Boolean).join('\n') : '';
+    el('op-args').placeholder = op.custom ? '--short\n--detail cpu' : 'is-active nginx.service\nis-enabled ssh.service';
+    put('op-help',op.custom ? 'Только точные наборы аргументов. Не указывайте секреты. Команда и параметры попадут в журнал.' :
+      typed(op) ? 'Укажите is-active, is-enabled или is-failed и точное имя .service. Маски и изменение состояния запрещены.' :
+      'Каждая отметка разрешает один точный вариант. Комбинировать отдельные флаги нельзя.');
+    const options = el('op-options');
+    options.replaceChildren();
+    const selected = new Set(op.variants);
+    for (const value of op.custom ? [''] : op.options) {
+      options.append(checkbox(value,value ? op.name+' '+value : 'Без параметров','',selected,() => {
+        op.variants = [...selected];
+        if (op.custom) readVariants();
+        else preview();
+      }));
+    }
+    preview();
+    el('catalog-panel').scrollTop = 0;
+    if (scroll && matchMedia('(max-width:780px)').matches) el('catalog-panel').scrollIntoView({block:'start'});
+    if (d.creating) el('op-name').focus();
+  }
+  function readVariants() {
+    const op = state.draft.current;
+    op.variants = el('op-args').value.split('\n').map(s => s.trim().replace(/[ \t]+/g,' ')).filter(Boolean);
+    if (op.custom && el('op-options').querySelector('input').checked) op.variants.unshift('');
+    preview();
+  }
+  el('catalog-open').onclick = () => {
+    const server = commandServer();
+    const items = operations(server).map(o => ({...o,enabled:server.allow.has(o.name)}));
+    state.draft = {items};
+    put('catalog-target',server.target);
+    catalog.showModal();
+    selectOperation(items.find(o => o.enabled) || items[0],false);
+  };
+  el('catalog-search').oninput = listOperations;
+  el('op-args').oninput = readVariants;
+  el('op-name').oninput = () => { state.draft.current.name = el('op-name').value; preview(); };
+  el('op-enabled').onchange = () => { state.draft.current.enabled = el('op-enabled').checked; preview(); };
+  el('catalog-new').onclick = () => selectOperation({name:'ops-',title:'Своя операция для Linux',custom:true,enabled:true,variants:[]});
+  el('op-create').onclick = () => {
+    const d = state.draft;
+    if (!d.creating || draftError(d.current)) return;
+    d.items.unshift(d.current);
+    el('catalog-search').value = '';
+    selectOperation(d.current);
+  };
+  el('op-delete').onclick = () => {
+    const d = state.draft;
+    if (commandServer().commandRules.some(r => r.allow.has(d.current.name))) {
+      put('catalog-status','Сначала снимите разрешение в правилах пользователей и групп.');
+      el('catalog-status').dataset.error = 'true';
+      return;
+    }
+    d.items = d.items.filter(o => o !== d.current);
+    el('catalog-search').value = '';
+    selectOperation(d.items[0]);
+  };
+  el('catalog-back').onclick = closeCatalog;
+  catalog.oncancel = e => { e.preventDefault(); closeCatalog(); };
+  el('catalog-done').onclick = () => {
+    const server = commandServer(), items = state.draft.items;
+    const keep = o => o.variants.length && (o.enabled || o.custom || server.catalog.has(o.name) ||
+      !same([...o.variants].sort(),[...o.options].sort()));
+    server.catalog = new Map(items.filter(keep).map(o => [o.name,o.variants]));
+    for (const op of items) if (op.enabled) server.allow.add(op.name);
+    for (const name of server.allow) if (!items.some(op => op.name === name && op.enabled)) server.allow.delete(name);
+    showAllow(server);
+    closeCatalog();
+    update();
+  };
+
   function choose(index) {
     const s = state;
     s.index = index;
@@ -351,10 +529,7 @@
       el('strict').hidden = server.mode !== 'controlled';
       el('deny').value = server.deny;
       el('alert').value = server.alert;
-      el('allow').replaceChildren();
-      for (const {name,usage} of s.operations)
-        el('allow').append(checkbox(name,name,usage,server.allow,update));
-      if (!s.operations.length) el('allow').append(node('p','Нет доступных операций.','text-sm text-muted'));
+      showAllow(server);
       el('editor').scrollTop = 0;
       put('access-target',server.target);
       el('reviewer-search').value = '';
@@ -437,6 +612,7 @@
     s.servers = (data.servers || []).map(server => ({
       target:server.target,names:server.names || [],active:server.active || 0,
       mode:server.mode,allow:new Set(server.allow || []),
+      catalog:new Map((server.catalog || []).map(e => [e.name,e.variants])),
       reviewers:new Set(server.reviewers || []),groups:new Set(server.groups || []),
       commandRules:(server.commandRules || []).map(rule => ({
         kind:rule.kind,subject:rule.subject,allow:new Set(rule.allow || []),
@@ -476,6 +652,7 @@
   function clear() {
     state?.controller.abort();
     closeRules();
+    closeCatalog();
     state = null;
     confirm.close();
     el('apply').onclick = null;
@@ -605,6 +782,13 @@
       const rulesChanged = server.mode !== old.mode ||
         ['allow','deny','alert'].some(key => !same([...server[key]].sort(),[...old[key]].sort()));
       const personal = ruleChanges(server,old,s.servers[i]);
+      const previous = new Map(old.catalog.map(e => [e.name,e.variants]));
+      for (const e of server.catalog) {
+        if (!same(previous.get(e.name),e.variants)) personal.push([server.target+' · Варианты запуска '+e.name+' — '+
+          e.variants.map(value => value || 'без параметров').join(', ')]);
+        previous.delete(e.name);
+      }
+      for (const name of previous.keys()) personal.push([server.target+' · Убрать настройку операции '+name,true]);
       if (rulesChanged || personal.length || original.enabled !== data.enabled) affected.push(s.servers[i]);
       if (rulesChanged) {
         const strict = server.mode === 'controlled';

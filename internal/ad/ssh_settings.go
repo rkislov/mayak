@@ -46,20 +46,15 @@ type SSHReviewer struct {
 	Admin     bool   `json:"admin"`
 }
 
-type SSHOperation struct {
-	Name  string `json:"name"`
-	Usage string `json:"usage"`
-}
-
 type SSHSettingsView struct {
-	Revision    string          `json:"revision"`
-	Enabled     bool            `json:"enabled"`
-	Required    bool            `json:"required"`
-	Groups      []Group         `json:"groups"`
-	GroupsStale bool            `json:"groupsStale"`
-	Candidates  []SSHReviewer   `json:"candidates"`
-	Operations  []SSHOperation  `json:"operations"`
-	Servers     []SSHServerView `json:"servers"`
+	Revision    string               `json:"revision"`
+	Enabled     bool                 `json:"enabled"`
+	Required    bool                 `json:"required"`
+	Groups      []Group              `json:"groups"`
+	GroupsStale bool                 `json:"groupsStale"`
+	Candidates  []SSHReviewer        `json:"candidates"`
+	Operations  []operation.Template `json:"operations"`
+	Servers     []SSHServerView      `json:"servers"`
 }
 
 // Only the encrypted representation of this immutable snapshot goes to disk.
@@ -90,7 +85,7 @@ func (m *Manager) restoreSSHSettings(data []byte) error {
 	}
 	defer clear(raw)
 	var cfg sshSettings
-	if json.Unmarshal(raw, &cfg) != nil || cfg.Revision == "" || (cfg.Version != 0 && cfg.Version != 2 && cfg.Version != 3) {
+	if json.Unmarshal(raw, &cfg) != nil || cfg.Revision == "" || (cfg.Version != 0 && cfg.Version != 2 && cfg.Version != 3 && cfg.Version != 4) {
 		return bad
 	}
 	// A legacy snapshot granted access to all its destinations. Migrate
@@ -104,6 +99,18 @@ func (m *Manager) restoreSSHSettings(data []byte) error {
 		if cfg.Version < 3 {
 			s.CommandRules = []SSHCommandRule{}
 			s.RequireCommandRule = false
+		}
+		if cfg.Version < 4 {
+			s.Catalog = nil
+			for _, name := range s.Allow {
+				if !operation.Legacy(name) {
+					return bad
+				}
+			}
+			s.Catalog = s.Catalog.Complete(s.Allow)
+		}
+		if !s.Catalog.Covers(s.Allow) {
+			return bad
 		}
 		if err := s.checkCommandRules(cfg.LocalIDs); err != nil {
 			return bad
@@ -242,9 +249,7 @@ func (b *Broker) sshConfiguration() (SSHSettingsView, map[string]string) {
 			}
 		}
 	}
-	for _, name := range operation.Names() {
-		v.Operations = append(v.Operations, SSHOperation{name, operation.Usage(name)})
-	}
+	v.Operations = operation.Templates()
 	names := map[string][]string{}
 	for _, pub := range m.publications {
 		if pub.Protocol == "ssh" {
@@ -260,6 +265,7 @@ func (b *Broker) sshConfiguration() (SSHSettingsView, map[string]string) {
 		if policy.Mode == "" {
 			policy.Mode = "interactive"
 		}
+		policy.Catalog = policy.Catalog.Complete(policy.Allow)
 		policy.Allow = append([]string{}, policy.Allow...)
 		policy.Deny = append([]string{}, policy.Deny...)
 		policy.Alert = append([]string{}, policy.Alert...)
@@ -305,7 +311,7 @@ func validateSSHSettings(e SSHSettingsEdit, view SSHSettingsView, ids map[string
 	if view.Required && !*e.Enabled {
 		return nil, errors.New("обязательная запись задана в каталоге сервера")
 	}
-	cfg := &sshSettings{Version: 3, Revision: rand.Text(), Enabled: *e.Enabled, LocalIDs: map[string]string{}, Servers: []SSHServerPolicy{}}
+	cfg := &sshSettings{Version: 4, Revision: rand.Text(), Enabled: *e.Enabled, LocalIDs: map[string]string{}, Servers: []SSHServerPolicy{}}
 	groups := map[string]bool{}
 	for _, g := range view.Groups {
 		groups[g.ID] = true
@@ -353,6 +359,10 @@ func validateSSHSettings(e SSHSettingsEdit, view SSHSettingsView, ids map[string
 		if !cfg.Enabled && (s.Mode != "interactive" || len(s.Alert) > 0) {
 			return nil, errors.New("для строгого режима и оповещений включите запись")
 		}
+		if err := s.Catalog.Validate(); err != nil {
+			return nil, fmt.Errorf("%s — %w", s.Target, err)
+		}
+		s.Catalog = s.Catalog.Complete(s.Allow)
 		if err := s.Validate(); err != nil {
 			return nil, fmt.Errorf("%s — проверьте режим и списки команд. В строгом режиме нужна хотя бы одна допустимая операция. Имена не должны повторяться или содержать аргументы", s.Target)
 		}

@@ -6,67 +6,15 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"slices"
-	"strings"
 )
 
 const (
-	Executor  = "mayak-ssh-exec"
-	Greeting  = "MAYAK-SSH-EXEC/1\n"
-	MaxLine   = 128
-	MaxOutput = 64 << 10
+	Executor       = "mayak-ssh-exec"
+	LegacyGreeting = "MAYAK-SSH-EXEC/1\n"
+	Greeting       = "MAYAK-SSH-EXEC/2\n"
+	MaxLine        = 128
+	MaxOutput      = 64 << 10
 )
-
-type spec struct {
-	path    string
-	options []string
-}
-
-// Never accept paths, usernames, formats, dates or other free-form arguments.
-var programs = map[string]spec{
-	"id":     {"/usr/bin/id", []string{"-u", "-g", "-G", "-un", "-gn"}},
-	"uname":  {"/usr/bin/uname", []string{"-a", "-s", "-r", "-v", "-m", "-n"}},
-	"uptime": {"/usr/bin/uptime", []string{"-p", "-s"}},
-	"date":   {"/usr/bin/date", []string{"-u", "-R", "-I", "-Is"}},
-}
-
-// Names returns a stable list for the policy editor.
-func Names() []string {
-	names := make([]string, 0, len(programs))
-	for name := range programs {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
-}
-
-func Known(name string) bool { _, ok := programs[name]; return ok }
-
-func Usage(name string) string {
-	return name + " [" + strings.Join(programs[name].options, "|") + "]"
-}
-
-// Parse normalizes ASCII spaces and tabs. A successful parse returns a fixed
-// absolute path and at most one option from the corresponding enumeration.
-func Parse(line string) (string, []string, bool) {
-	if len(line) > MaxLine {
-		return "", nil, false
-	}
-	for i := range len(line) {
-		if line[i] != '\t' && (line[i] < ' ' || line[i] > '~') {
-			return "", nil, false
-		}
-	}
-	words := strings.Fields(line)
-	if len(words) < 1 || len(words) > 2 {
-		return "", nil, false
-	}
-	p, ok := programs[words[0]]
-	if !ok || (len(words) == 2 && !slices.Contains(p.options, words[1])) {
-		return "", nil, false
-	}
-	return p.path, words[1:], true
-}
 
 // Requests are newline-terminated canonical ASCII operations. Each response
 // starts with an exit status and a four-byte network-order payload size.

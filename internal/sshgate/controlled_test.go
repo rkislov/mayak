@@ -259,3 +259,76 @@ func TestControlledRevocationDuringEcho(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestControlledCatalogDispatch(t *testing.T) {
+	for _, greeting := range []string{operation.LegacyGreeting, operation.Greeting} {
+		t.Run(strings.TrimSpace(greeting), func(t *testing.T) {
+			var reached []string
+			dst, _, target := operationTarget(t, func(ch ssh.Channel) error {
+				if _, err := io.WriteString(ch, greeting); err != nil {
+					return err
+				}
+				scan := bufio.NewScanner(ch)
+				for scan.Scan() {
+					reached = append(reached, scan.Text())
+					if err := operation.WriteResult(ch, 0, nil); err != nil {
+						return err
+					}
+				}
+				return scan.Err()
+			})
+			dst.Policy.Allow = []string{"id"}
+			dst.Policy.Catalog = operation.Catalog{{Name: "id", Variants: operation.Variants{"-un"}}}
+			want := "id -un"
+			if greeting == operation.Greeting {
+				dst.Policy.Allow = append(dst.Policy.Allow, "ops-health")
+				dst.Policy.Catalog = append(dst.Policy.Catalog, operation.Entry{Name: "ops-health", Variants: operation.Variants{"--detail cpu"}})
+				want += ",ops-health --detail cpu"
+			}
+			dst.Audit = func(e Event) error {
+				if strings.Contains(e.Command, "unauthorized") {
+					return errors.New("retained rejected argument")
+				}
+				return nil
+			}
+			s, err := Open(t.Context(), dst, 80, 24)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			dst.Policy.Catalog[0].Variants[0] = "-g"
+			if _, err = io.WriteString(s, "id\nid -g\nid -un\nops-health --detail unauthorized\nops-health --detail cpu\nexit\n"); err != nil {
+				t.Fatal(err)
+			}
+			out, err := io.ReadAll(s)
+			if err != nil || !strings.Contains(string(out), "  id -un\r\n") || strings.Contains(string(out), "unauthorized") {
+				t.Fatal("wrong menu or disclosure", err)
+			}
+			if err = target.wait(t); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(reached, ","); got != want {
+				t.Fatalf("target received %q want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestControlledLegacyMissingOperation(t *testing.T) {
+	dst, _, target := operationTarget(t, func(ch ssh.Channel) error {
+		if _, err := io.WriteString(ch, operation.LegacyGreeting); err != nil {
+			return err
+		}
+		if b, _ := io.ReadAll(ch); len(b) > 0 {
+			return errors.New("unsupported operation dispatched")
+		}
+		return nil
+	})
+	dst.Policy.Allow = []string{"free"}
+	if s, err := Open(t.Context(), dst, 80, 24); s != nil || !errors.Is(err, errExecutor) {
+		t.Fatal("legacy target accepted new program", err)
+	}
+	if err := target.wait(t); err != nil {
+		t.Fatal(err)
+	}
+}

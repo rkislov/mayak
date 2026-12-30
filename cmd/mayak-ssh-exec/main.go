@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/rkislov/mayak/internal/sshgate/operation"
@@ -42,7 +43,11 @@ func serve(in io.Reader, out io.Writer) error {
 		if err != nil {
 			return errors.New("invalid operation frame")
 		}
-		path, args, ok := operation.Parse(string(line[:len(line)-1]))
+		request := string(line[:len(line)-1])
+		path, args, ok := operation.Parse(request)
+		if fields := strings.Fields(request); len(fields) > 0 && operation.Custom(fields[0]) {
+			path, args, ok = resolveCustom(fields[0], request)
+		}
 		if !ok {
 			return errors.New("invalid operation")
 		}

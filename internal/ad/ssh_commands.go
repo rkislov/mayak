@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/rkislov/mayak/internal/sshgate"
+	"github.com/rkislov/mayak/internal/sshgate/operation"
 )
 
 // Subject is either a local principal (pinned by sshSettings.LocalIDs) or
@@ -68,12 +69,7 @@ func (s SSHServerPolicy) checkCommandRules(localIDs map[string]string) error {
 		if rule.Allow == nil || rule.Deny == nil || len(rule.Allow)+len(rule.Deny) == 0 {
 			return errors.New("укажите разрешённые или запрещённые команды для каждого правила")
 		}
-		// A deny-only rule leaves the server allow list unchanged.
-		p := sshgate.Policy{Mode: "controlled", Allow: rule.Allow, Deny: rule.Deny}
-		if len(p.Allow) == 0 {
-			p.Allow = s.Allow
-		}
-		if p.Validate() != nil {
+		if sshgate.ValidateNames(rule.Allow, rule.Deny) != nil {
 			return errors.New("проверьте имена команд в персональном правиле и уберите повторы")
 		}
 		for _, name := range rule.Allow {
@@ -201,14 +197,33 @@ func commandRuleChanges(before SSHSettingsView, after *sshSettings) string {
 	}
 	for _, server := range after.Servers {
 		old := previous[server.Target]
-		if len(old.CommandRules)+len(server.CommandRules) == 0 {
-			continue
-		}
+
 		rules := map[string]SSHCommandRule{}
 		for _, r := range old.CommandRules {
 			rules[r.Subject] = r
 		}
 		var lines []string
+		oldOps := map[string]operation.Variants{}
+		for _, e := range old.Catalog {
+			oldOps[e.Name] = e.Variants
+		}
+		for _, e := range server.Catalog {
+			prev, exists := oldOps[e.Name]
+			delete(oldOps, e.Name)
+			if exists && slices.Equal(e.Variants, prev) && slices.Contains(server.Allow, e.Name) == slices.Contains(old.Allow, e.Name) {
+				continue
+			}
+			label := " · выключена"
+			if slices.Contains(server.Allow, e.Name) {
+				label = " · включена"
+			}
+			lines = append(lines, "Каталог · "+e.Usage()+label)
+		}
+		for _, e := range old.Catalog {
+			if _, removed := oldOps[e.Name]; removed {
+				lines = append(lines, "Удалено из каталога · "+e.Name)
+			}
+		}
 		if old.RequireCommandRule != server.RequireCommandRule {
 			text := "Без правила действует общий список"
 			if server.RequireCommandRule {

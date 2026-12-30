@@ -14,10 +14,11 @@ import (
 )
 
 type Policy struct {
-	Mode  string   `json:"mode"`
-	Allow []string `json:"allow"`
-	Deny  []string `json:"deny"`
-	Alert []string `json:"alert"`
+	Catalog operation.Catalog `json:"catalog"`
+	Mode    string            `json:"mode"`
+	Allow   []string          `json:"allow"`
+	Deny    []string          `json:"deny"`
+	Alert   []string          `json:"alert"`
 }
 
 var commandName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,63}$`)
@@ -25,22 +26,31 @@ var commandName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,63}$`)
 func (p Policy) Validate() error {
 	switch p.Mode {
 	case "", "interactive":
-		if len(p.Allow)+len(p.Deny) != 0 {
+		if len(p.Allow)+len(p.Deny)+len(p.Catalog) != 0 {
 			return errors.New("ssh: allow and deny require controlled mode")
 		}
 	case "controlled":
+		if err := p.Catalog.Validate(); err != nil {
+			return err
+		}
 		if len(p.Allow) == 0 {
 			return errors.New("ssh: controlled mode requires allowed operations")
 		}
 		for _, name := range p.Allow {
-			if !operation.Known(name) {
+			if len(p.Catalog.Lookup(name).Variants) == 0 {
 				return errors.New("ssh: unknown operation")
 			}
 		}
 	default:
 		return errors.New("ssh: invalid policy mode")
 	}
-	for _, list := range [][]string{p.Allow, p.Deny, p.Alert} {
+	return ValidateNames(p.Allow, p.Deny, p.Alert)
+}
+
+// ValidateNames checks syntax and limits without revalidating an entire
+// server catalog for each user and group that references it.
+func ValidateNames(lists ...[]string) error {
+	for _, list := range lists {
 		if len(list) > 128 {
 			return errors.New("ssh: too many rules")
 		}

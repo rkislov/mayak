@@ -30,7 +30,7 @@ func decodeSSHSettings(w http.ResponseWriter, r *http.Request) (ad.SSHSettingsEd
 		edit.Servers = make([]ad.SSHServerPolicy, len(body.Servers))
 	}
 	for i, s := range body.Servers {
-		if s.Required == nil || s.CommandRules == nil {
+		if s.Required == nil || s.CommandRules == nil || !s.Catalog.Covers(s.Allow) {
 			http.Error(w, "Обновите страницу и передайте настройки команд для каждого сервера.", http.StatusUnprocessableEntity)
 			return ad.SSHSettingsEdit{}, false
 		}

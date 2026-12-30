@@ -32,7 +32,18 @@ func (s *Shell) startExecutor() error {
 		return errExecutor
 	}
 	var greeting [len(operation.Greeting)]byte
-	if _, err := io.ReadFull(out, greeting[:]); err != nil || string(greeting[:]) != operation.Greeting {
+	if _, err := io.ReadFull(out, greeting[:]); err != nil {
+		return errExecutor
+	}
+	switch string(greeting[:]) {
+	case operation.Greeting:
+	case operation.LegacyGreeting:
+		for _, name := range s.policy.Allow {
+			if !operation.Legacy(name) && !slices.Contains(s.policy.Deny, name) {
+				return errExecutor
+			}
+		}
+	default:
 		return errExecutor
 	}
 	s.control = &controller{results: out, input: make(chan []byte, 8)}
@@ -64,18 +75,17 @@ const prompt = "mayak> "
 func (c *controller) serve(s *Shell, out io.Writer) error {
 	finished := make(chan error, 1)
 	go func() { finished <- s.session.Wait() }()
-	menu := ""
+	var menu strings.Builder
 	for _, name := range s.policy.Allow {
 		if !slices.Contains(s.policy.Deny, name) {
-			menu += "  " + operation.Usage(name) + "\r\n"
+			menu.WriteString("  " + s.policy.Catalog.Lookup(name).Usage() + "\r\n")
 		}
 	}
-	if menu == "" {
-		menu = "Для вашей учётной записи нет разрешённых операций. Выход — exit.\r\n" + prompt
-	} else {
-		menu = "Разрешённые операции\r\n" + menu + "Введите операцию и нажмите Enter. Ввод скрыт до проверки. Выход — exit.\r\n" + prompt
+	banner := "Для вашей учётной записи нет разрешённых операций. Выход — exit.\r\n" + prompt
+	if menu.Len() > 0 {
+		banner = "Разрешённые операции\r\n" + menu.String() + "Введите операцию и нажмите Enter. Ввод скрыт до проверки. Выход — exit.\r\n" + prompt
 	}
-	if _, err := io.WriteString(out, menu); err != nil {
+	if _, err := io.WriteString(out, banner); err != nil {
 		return err
 	}
 	var line []byte
@@ -153,7 +163,8 @@ func (p Policy) decide(line string, invalid bool) Event {
 	name := words[0]
 	// Approved argument types are safe to index even for a denied
 	// operation. Never retain arbitrary arguments from rejected input.
-	if _, _, valid := operation.Parse(line); valid {
+	_, _, approved := p.Catalog.Match(line)
+	if _, _, safe := operation.Catalog(nil).Match(line); safe || approved {
 		denied.Command = strings.Join(words, " ")
 	} else if commandName.MatchString(name) && !tokenLike.MatchString(name) && !sensitiveArg.MatchString(name) {
 		denied.Command = name
@@ -167,7 +178,7 @@ func (p Policy) decide(line string, invalid bool) Event {
 	case !slices.Contains(p.Allow, name):
 		denied.Rule = "not-allowed"
 	default:
-		if _, _, ok := operation.Parse(line); ok {
+		if approved {
 			return Event{Kind: "command", Command: strings.Join(words, " "), Status: "allowed"}
 		}
 	}

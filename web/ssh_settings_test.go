@@ -35,7 +35,7 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	request(admin, "GET", "/ssh-settings.js", nil, 200, nil)
 	var view ad.SSHSettingsView
 	request(admin, "GET", settingsPath, nil, 200, &view)
-	if view.Revision == "" || view.Enabled || view.Required || len(view.Servers) != 2 || len(view.Candidates) != 2 || len(view.Operations) != 4 {
+	if view.Revision == "" || view.Enabled || view.Required || len(view.Servers) != 2 || len(view.Candidates) != 2 || len(view.Operations) < 10 {
 		t.Fatal("incorrect initial SSH settings")
 	}
 	on := true
@@ -43,6 +43,10 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 		{Target: view.Servers[0].Target, Reviewers: []string{"local:reader"}, Groups: []string{}, CommandRules: []ad.SSHCommandRule{}, Policy: sshgate.Policy{Mode: "interactive", Allow: []string{}, Deny: []string{}, Alert: []string{"sudo"}}},
 		{Target: view.Servers[1].Target, Reviewers: []string{"local:reader"}, Groups: []string{}, CommandRules: []ad.SSHCommandRule{}, Policy: sshgate.Policy{Mode: "controlled", Allow: []string{"id", "uname"}, Deny: []string{"uname"}, Alert: []string{}}},
 	}}
+	for i := range change.Servers {
+		s := &change.Servers[i]
+		s.Catalog = s.Catalog.Complete(s.Allow)
+	}
 	// Settings writes must use the authenticated HTTPS origin.
 	req, err := http.NewRequestWithContext(t.Context(), "PUT", srv.URL+settingsPath, strings.NewReader("{}"))
 	if err != nil {
@@ -71,7 +75,7 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	change.Servers[1].CommandRules = []ad.SSHCommandRule{
 		{Kind: "local", Subject: "local:admin", Allow: []string{"id"}, Deny: []string{"uname"}},
 	}
-	for _, key := range []string{"commandRules", "requireCommandRule"} {
+	for _, key := range []string{"commandRules", "requireCommandRule", "catalog"} {
 		raw, _ := json.Marshal(change)
 		var incomplete map[string]any
 		if err := json.Unmarshal(raw, &incomplete); err != nil {
