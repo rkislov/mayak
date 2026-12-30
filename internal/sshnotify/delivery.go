@@ -201,7 +201,7 @@ func NewWithSecrets(cfg Config, values Secrets) (*Client, error) {
 		if err != nil {
 			return nil, err
 		}
-		c.mm = &mattermostClient{strings.TrimSuffix(m.URL, "/") + "/api/v4", token, hc}
+		c.mm = &mattermostClient{base: strings.TrimSuffix(m.URL, "/") + "/api/v4", token: token, http: hc, polls: make(chan struct{}, 4)}
 	}
 	return c, nil
 }
@@ -210,6 +210,7 @@ func NewWithSecrets(cfg Config, values Secrets) (*Client, error) {
 // SMTP replies can contain the address. Retry only transient failures.
 type Result struct {
 	MessageID, ChatID string
+	Tayga             *TaygaCard // present only for a verified private bot command card
 	Accepted          bool
 	Pinned            string // stable direct-message recipient returned during verification
 	RetryAfter        time.Duration

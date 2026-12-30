@@ -82,6 +82,29 @@ type noticeJob struct {
 	session *sshSession
 	contact sshContact
 	notice  SSHNotice
+	epoch   uint64
+}
+
+func (b *Broker) watchTayga(ctx context.Context, job noticeJob, card *sshnotify.TaygaCard) {
+	poll, cancel := context.WithDeadline(ctx, job.notice.Expires)
+	defer cancel()
+	active := func() bool {
+		c := job.contact
+		n, ok := job.session.notice(c.Owner, nil, true)
+		if !ok || n.ID != job.notice.ID {
+			return false
+		}
+		d := b.Directory.delivery
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.generation[c.Channel] == job.epoch && d.contact(contactKey(c.Owner, c.Channel)).Revision == c.Revision && d.unique(c)
+	}
+	card.Watch(poll, active, func(click sshnotify.Click) sshnotify.Reply {
+		reply := b.ChatDecision(click)
+		// Replies are independent posts, so distinguish simultaneous requests.
+		reply.Text = "Маяк · № " + job.notice.ID[:8] + " · " + reply.Text
+		return reply
+	})
 }
 
 func (b *Broker) jobs() map[string]noticeJob {
@@ -94,6 +117,7 @@ func (b *Broker) jobs() map[string]noticeJob {
 	d.mu.Lock()
 	cfg := d.profile.Config
 	contacts := maps.Clone(d.contacts)
+	generation := maps.Clone(d.generation)
 	d.mu.Unlock()
 	for _, c := range contacts {
 		if !enabled(cfg, c.Channel) || !applicable(c, cfg) {
@@ -106,7 +130,7 @@ func (b *Broker) jobs() map[string]noticeJob {
 			}
 			if n, ok := s.notice(c.Owner, nil, true); ok {
 				key := cardID(n.ID + "/" + c.Channel + "/" + c.Address)
-				out[key] = noticeJob{s, c, n}
+				out[key] = noticeJob{s, c, n, generation[c.Channel]}
 			}
 		}
 	}
@@ -122,7 +146,7 @@ func (b *Broker) deliver(ctx context.Context, job noticeJob) sshnotify.Result {
 	canVote := buttons(cfg, c.Channel) && job.notice.Chat && d.unique(c)
 	epoch := d.generation[c.Channel]
 	d.mu.Unlock()
-	if !enabled(cfg, c.Channel) || current.Revision != c.Revision || !b.deliveryRights(c.Owner)[dbaudit.SSHScopeID(s.target)] {
+	if epoch != job.epoch || !enabled(cfg, c.Channel) || current.Revision != c.Revision || !b.deliveryRights(c.Owner)[dbaudit.SSHScopeID(s.target)] {
 		return sshnotify.Result{}
 	}
 	n, ok := s.notice(c.Owner, nil, true)
@@ -236,6 +260,10 @@ func (b *Broker) dispatch(ctx context.Context) {
 				}
 			}
 			state.finished = true
+			if card := done.result.Tayga; card != nil {
+				job := jobs[done.key]
+				workers.Go(func() { b.watchTayga(ctx, job, card) })
+			}
 			status := "принято службой"
 			if !done.result.Accepted {
 				status = "доставка не подтверждена"

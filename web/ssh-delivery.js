@@ -62,7 +62,7 @@
     field('buttons').checked = current?.buttons===true;
     el('voting-help').textContent = 'Для серверов с согласованием без эфира. В чат уйдут оператор, сервер и учётная запись, ведущему также команда с параметрами. ' +
       (channel==='telegram' ? 'Нужен отдельный бот без вебхука. «Маяк» будет получать события через getUpdates.' :
-      'Разрешите Mattermost отправлять HTTPS-запросы на /hooks/ssh/mattermost по адресу портала.');
+      'Для Mattermost разрешите HTTPS-запросы на /hooks/ssh/mattermost по адресу портала. Для «Тайги» зарегистрируйте у бота команду /mayak. В этом режиме «Маяк» получает ответы из личного чата по исходящему HTTPS.');
     el('remove').hidden = !current;
     removePrompt(false);
     form.hidden = dirty = false;

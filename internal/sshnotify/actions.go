@@ -51,12 +51,23 @@ func (c Card) keyboard() any {
 
 // Mattermost keeps integration.context on the server. Use distinct random
 // values for each action. Never trust an action name supplied by a client.
-func (c Card) props() any {
+func (c Card) props(ref string) any {
 	button := func(id, name, style, token string) any {
-		return map[string]any{"id": id, "type": "button", "name": name, "style": style,
-			"integration": map[string]any{"url": c.Callback, "context": map[string]string{"ticket": token}}}
+		integration := map[string]any{"url": c.Callback, "context": map[string]string{"ticket": token}}
+		if ref != "" {
+			// Tayga exposes the command to the client. Never include a
+			// webhook ticket or callback URL in this kind of post.
+			integration = map[string]any{"context": map[string]string{"command": taygaCommand(name, ref)}}
+		}
+		return map[string]any{"id": id, "type": "button", "name": name, "style": style, "integration": integration}
 	}
 	actions := []any{button("allow", "Да", "good", c.Yes), button("deny", "Нет", "danger", c.No), button("details", "Уточнить", "default", c.Details)}
+	if ref != "" {
+		// Keep guidance near the buttons in clients rendering the attachment.
+		return map[string]any{"attachments": []any{map[string]any{
+			"color": "#00736d", "text": "«Уточнить» покажет подробности. Запрос останется открытым.", "actions": actions,
+		}}}
+	}
 	_, body, _ := strings.Cut(c.Text, "\n")
 	return map[string]any{"attachments": []any{map[string]any{"color": "#00736d", "text": body + "\n\n[Открыть запрос в «Маяке»](" + c.Link + ")", "actions": actions}}}
 }

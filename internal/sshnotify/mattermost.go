@@ -3,6 +3,7 @@ package sshnotify
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -31,8 +32,10 @@ func ValidRecipient(ch, address string) bool {
 type mattermostClient struct {
 	base, token string
 	http        *http.Client
+	polls       chan struct{}
 }
 type mmUser struct {
+	Tayga   bool   `json:"-"`
 	ID      string `json:"id"`
 	Bot     bool   `json:"is_bot"`
 	Deleted int64  `json:"delete_at"`
@@ -64,6 +67,9 @@ func (m *mattermostClient) call(ctx context.Context, path string, payload, out a
 		return Result{}
 	}
 	defer res.Body.Close()
+	if u, ok := out.(*mmUser); ok {
+		u.Tayga = strings.HasSuffix(res.Header.Get("X-Version-ID"), ".tms-prototype")
+	}
 	if res.StatusCode == 429 {
 		n, _ := strconv.Atoi(res.Header.Get("Retry-After"))
 		if n > 120 {
@@ -104,12 +110,26 @@ func (m *mattermostClient) send(ctx context.Context, address, text string, card 
 	if channel.Type != "D" || !mmID.MatchString(channel.ID) {
 		return Result{}
 	}
-	var post struct{ ID string }
+	var post mmPost
+	var ref string
 	payload := map[string]any{"channel_id": channel.ID, "message": text}
 	if card != nil {
 		title, _, _ := strings.Cut(card.Text, "\n")
 		payload["message"] = "**" + title + "**"
-		payload["props"] = card.props()
+		if bot.Tayga {
+			if r := m.checkCommand(ctx, bot.ID); !r.Accepted {
+				return r
+			}
+			ref = rand.Text()
+			// Tayga web renders buttons but ignores the attachment text.
+			_, detail, _ := strings.Cut(card.Text, "\n")
+			payload["message"] = "**" + title + "**\n" + detail
+		} else if strings.HasPrefix(m.token, "tmsbot_") {
+			// A proxy stripping Tayga's version header must not cause us
+			// to publish private webhook tickets as visible post properties.
+			return Result{}
+		}
+		payload["props"] = card.props(ref)
 	}
 	r := m.call(ctx, "/posts", payload, &post)
 	if !r.Accepted {
@@ -119,7 +139,14 @@ func (m *mattermostClient) send(ctx context.Context, address, text string, card 
 		return Result{}
 	}
 	if card != nil {
-		return Result{Accepted: true, ChatID: channel.ID, MessageID: post.ID}
+		result := Result{Accepted: true, ChatID: channel.ID, MessageID: post.ID}
+		if ref != "" {
+			if post.Channel != channel.ID || post.User != bot.ID || !post.hasCommands(ref) {
+				return Result{}
+			}
+			result.Tayga = &TaygaCard{client: m, chat: channel.ID, user: recipient.ID, post: post.ID, ref: ref, yes: card.Yes, no: card.No, details: card.Details}
+		}
+		return result
 	}
 	return Result{Accepted: true, Pinned: "id:" + recipient.ID}
 }

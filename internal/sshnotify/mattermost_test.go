@@ -85,3 +85,19 @@ func TestMattermostPrivateDelivery(t *testing.T) {
 		t.Fatal("recipient changed or posted to group")
 	}
 }
+
+func TestMattermostPrivateWebhookContext(t *testing.T) {
+	card := Card{Text: "Title\nInformation", Callback: "https://portal.test/hooks/ssh/mattermost", Link: "https://portal.test/#ssh-request=q", Yes: "positive", No: "negative", Details: "details-ticket"}
+	data, err := json.Marshal(card.props(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"Information", card.Link, card.Callback, `"ticket":"positive"`, `"ticket":"negative"`, `"ticket":"details-ticket"`} {
+		if !strings.Contains(string(data), part) {
+			t.Errorf("missing %q", part)
+		}
+	}
+	if strings.Contains(string(data), "/mayak ") {
+		t.Fatal("command on a webhook server")
+	}
+}
