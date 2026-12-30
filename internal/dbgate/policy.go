@@ -42,6 +42,9 @@ type SQLAction struct {
 	Object    string `json:"object,omitempty"`
 	Schema    string `json:"schema,omitempty"`
 	Name      string `json:"name,omitempty"`
+	// Used to project privileges at capture time. Never saved as extra audit data.
+	Read, Write []string `json:"-"`
+	ambiguous   bool
 }
 
 func Analyze(protocol, sql string) (SQLAction, string, bool) {
@@ -67,7 +70,7 @@ func Analyze(protocol, sql string) (SQLAction, string, bool) {
 			s.tokens[i] = "?"
 		}
 	}
-	return SQLAction{s.tag, s.object, s.schema, s.name}, strings.Join(s.tokens, " "), true
+	return SQLAction{Operation: s.tag, Object: s.object, Schema: s.schema, Name: s.name, Read: s.read, Write: s.write, ambiguous: s.ambiguous}, strings.Join(s.tokens, " "), true
 }
 
 // Check validates the entire statement, including placeholders. Session.Query
@@ -81,6 +84,8 @@ type statement struct {
 	tag, text, object, schema, name string
 	tokens                          []string
 	params                          int
+	read, write                     []string
+	ambiguous                       bool
 }
 
 func Writes(tag string) bool { return tag == "INSERT" || tag == "UPDATE" || tag == "DELETE" }
@@ -119,6 +124,8 @@ type parser struct {
 	object, schema, name string
 	tokens               []string
 	params               int
+	read, write          []string
+	alias, ambiguous     bool
 }
 
 func parseStatement(protocol string, control bool, sql string) (statement, error) {
@@ -140,9 +147,11 @@ func parseStatement(protocol string, control bool, sql string) (statement, error
 		if ok && p.take("FROM") {
 			ok = p.table() && p.where(false)
 			if ok && p.take("GROUP") {
+				p.ambiguous = p.alias
 				ok = p.take("BY") && p.list(p.column)
 			}
 			if ok && p.take("ORDER") {
+				p.ambiguous = p.alias
 				ok = p.take("BY") && p.list(p.orderColumn)
 			}
 		}
@@ -159,11 +168,11 @@ func parseStatement(protocol string, control bool, sql string) (statement, error
 			s.text += " LIMIT " + strconv.Itoa(maxRows+1)
 		}
 	case "INSERT":
-		ok = p.take("INTO") && p.table() && p.take("(") && p.list(p.identifier) && p.take(")") &&
+		ok = p.take("INTO") && p.table() && p.take("(") && p.list(p.writeColumn) && p.take(")") &&
 			p.take("VALUES") && p.list(func() bool { return p.take("(") && p.list(p.value) && p.take(")") })
 	case "UPDATE":
 		ok = p.table() && p.take("SET") && p.list(func() bool {
-			return p.identifier() && p.take("=") && p.value()
+			return p.writeColumn() && p.take("=") && p.value()
 		}) && p.where(true)
 	case "DELETE":
 		ok = p.take("FROM") && p.table() && p.where(true)
@@ -185,6 +194,7 @@ func parseStatement(protocol string, control bool, sql string) (statement, error
 		return statement{}, err
 	}
 	s.params, s.object, s.schema, s.name = p.params, p.object, p.schema, p.name
+	s.read, s.write, s.ambiguous = p.read, p.write, p.ambiguous
 	return s, nil
 }
 
@@ -224,7 +234,27 @@ func (p *parser) identifier() bool {
 }
 
 func (p *parser) column() bool {
-	return p.identifier() && (!p.take(".") || p.identifier())
+	name := p.peek()
+	if !p.identifier() {
+		return false
+	}
+	if p.take(".") {
+		name = p.peek()
+		if !p.identifier() {
+			return false
+		}
+	}
+	p.read = append(p.read, p.catalogName(name))
+	return true
+}
+
+func (p *parser) writeColumn() bool {
+	name := p.peek()
+	if !p.identifier() {
+		return false
+	}
+	p.write = append(p.write, p.catalogName(name))
+	return true
 }
 
 func (p *parser) catalogName(token string) string {
@@ -280,6 +310,7 @@ func (p *parser) value() bool {
 func (p *parser) selectList() bool {
 	return p.list(func() bool {
 		if p.take("*") {
+			p.read = append(p.read, "*")
 			return true
 		}
 		if len(p.tokens) >= 2 && p.tokens[1] == "(" {
@@ -308,7 +339,11 @@ func (p *parser) selectList() bool {
 		} else if !p.value() && !p.column() {
 			return false
 		}
-		return !p.take("AS") || p.identifier()
+		if !p.take("AS") {
+			return true
+		}
+		p.alias = true
+		return p.identifier()
 	})
 }
 

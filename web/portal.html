@@ -1023,6 +1023,14 @@
        <label>СУБД<select id="sql-sim-protocol" class="ad-field"><option value="">Обе СУБД</option><option value="postgres">PostgreSQL</option><option value="mysql">MySQL</option></select></label>
        <label>Контур<select id="sql-sim-contour" class="ad-field"></select></label>
       </div>
+      <label class="flex items-center gap-2"><input id="sql-sim-privileges" type="checkbox" class="size-4 accent-accent" checked>Учитывать права роли и RLS</label>
+      <label>Проверка в СУБД<select id="sql-sim-dbfilter" class="ad-field">
+       <option value="">Все события</option><option value="denied">Нет прав у роли</option><option value="rls">Применяется RLS</option>
+       <option value="conditional">RLS зависит от строки</option><option value="filtered">RLS скрывает все строки</option>
+       <option value="rejected">RLS запрещает запись</option><option value="bypass">Роль освобождена от RLS</option>
+       <option value="indirect">Зависимости представления</option><option value="granted">Права подтверждены</option>
+       <option value="unknown">Нет сведений о правах</option>
+      </select></label>
       <label class="flex items-center gap-2"><input id="sql-sim-prepare" type="checkbox" class="size-4 accent-accent">Включить подготовку запросов</label>
      </section>
      <section class="grid gap-2">
@@ -1053,8 +1061,8 @@
     <div id="sql-sim-intro" class="tile p-6 sm:p-8">
      <span class="text-xs text-accent font-semibold">Действующие правила → Черновик</span>
      <h3 class="text-lg font-semibold mt-2">К каким данным изменится доступ?</h3>
-     <p class="text-sm text-muted mt-2 max-w-xl">Например, выберите «Только чтение» для роли редактора или добавьте запрет SELECT для представления. Сравнение покажет, какие запросы пропустил бы шлюз.</p>
-     <p class="text-sm text-muted mt-3 max-w-xl">Исходные права берутся из записи сеанса. На результат запроса в самой базе также влияют её собственные права и состояние данных.</p>
+     <p class="text-sm text-muted mt-2 max-w-xl">Например, выберите «Только чтение» для роли редактора или добавьте запрет SELECT для представления. Сравнение покажет, к каким объектам изменился бы доступ.</p>
+     <p class="text-sm text-muted mt-3 max-w-xl">«Маяк» проверяет права роли и политики PostgreSQL по снимку при открытии соединения. Если результат зависит от значений строк или снимка нет, доступ остаётся неподтверждённым. Снимите флажок, чтобы сравнить только правила шлюза.</p>
     </div>
     <div id="sql-sim-report" class="grid gap-3" hidden>
      <section class="tile p-4">
@@ -1063,17 +1071,26 @@
        <span class="text-sm font-semibold text-accent" id="sql-sim-coverage"></span>
       </div>
       <progress id="sql-sim-meter" class="h-2 w-full rounded-full overflow-hidden my-3" aria-label="Покрытие"></progress>
+      <p class="text-sm font-medium mb-1" id="sql-sim-mode"></p>
       <p class="text-sm text-muted break-words" id="sql-sim-impact"></p>
       <div id="sql-sim-operations" class="flex flex-wrap gap-2 mt-3 empty:hidden"></div>
       <p class="text-xs text-muted mt-2 empty:hidden" id="sql-sim-missing"></p>
       <details class="mt-3 text-xs text-muted"><summary class="text-accent font-medium">Параметры и версии</summary><p class="break-all whitespace-pre-wrap mt-2" id="sql-sim-versions"></p></details>
+     </section>
+     <section id="sql-sim-db" class="tile p-4 min-w-0">
+      <div class="flex flex-wrap gap-2 items-center justify-between">
+       <h3 class="font-semibold">Права роли и RLS</h3>
+       <span class="text-xs text-muted">По снимкам при открытии подключений</span>
+      </div>
+      <div id="sql-sim-counts" class="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-3"></div>
+      <p class="text-xs text-muted mt-2">Здесь учтены все обращения к объектам, включая отклонённые шлюзом. Результат проверки прав не гарантирует успех запроса.</p>
      </section>
      <section id="sql-sim-breakdown" class="tile p-4 min-w-0">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
        <h3 class="font-semibold">Операции и объекты</h3>
        <input id="sql-sim-search" type="search" class="ad-field max-w-60" aria-label="Фильтр объектов" placeholder="База, объект, роль, операция">
       </div>
-      <div class="max-h-60 overflow-auto">
+      <div class="max-h-48 overflow-auto">
        <table class="w-full text-xs text-left tabular-nums">
         <thead><tr><th>База и роль</th><th>Объект</th><th>Операция</th><th>Всего</th><th>Новые запреты</th><th>Новые разрешения</th><th>Нет данных</th></tr></thead>
         <tbody id="sql-sim-objects"></tbody>

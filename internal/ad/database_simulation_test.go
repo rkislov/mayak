@@ -218,3 +218,30 @@ func TestSQLSimulationHistoricalMembership(t *testing.T) {
 		t.Fatal("cross-protocol selection accepted")
 	}
 }
+
+func TestSQLHistoricalPrivileges(t *testing.T) {
+	m := &Manager{sqlFactKey: []byte("fixture")}
+	facts := sqlFacts{Version: 1, Stage: "query", Access: "read", Parsed: true,
+		Action: dbgate.SQLAction{Operation: "SELECT", Object: "items", Name: "items"}}
+	e := dbaudit.Event{Protocol: "postgres", Kind: "query"}
+	e.SQLFacts, _ = json.Marshal(facts)
+	f := m.sqlInput(e)
+	if f.missing != "" || f.Privileges != nil {
+		t.Fatal("old gateway facts lost or synthetic grant added")
+	}
+	blocked := sqlModel{access: "none"}
+	current := sqlModel{access: "current"}
+	g := policy.Compare(f, blocked.evaluate, current.evaluate)
+	if g.Change != policy.NewAllow || withDatabase(g, dbgate.AccessResult(f.Action.Operation, f.Privileges)).Change != policy.Insufficient {
+		t.Fatal("old journal counted as grant")
+	}
+	for result, want := range map[string]policy.Change{"denied": policy.Unchanged, "filtered": policy.Unchanged, "rejected": policy.Unchanged, "unknown": policy.Insufficient, "conditional": policy.Insufficient, "indirect": policy.Insufficient, "granted": policy.NewAllow} {
+		if actual := withDatabase(g, result); actual.Change != want || actual.Baseline.Reason != "no-access" {
+			t.Fatal(result, actual)
+		}
+	}
+	g.Baseline.Effect = policy.Unknown
+	if withDatabase(g, "denied").Change != policy.Insufficient {
+		t.Fatal("unknown gateway result replaced")
+	}
+}

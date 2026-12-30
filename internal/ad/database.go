@@ -33,10 +33,11 @@ type DBAdmission struct {
 // JDBC can open independent connections within one desktop. Neither a
 // refusal nor an audit event may inherit another connection's transaction.
 type dbChannel struct {
-	objects map[string]dbgate.Table // immutable once this channel accepts SQL
-	number  uint32
-	elapsed func() time.Duration // DBeaver recording timeline
-	inTx    atomic.Bool
+	privileges *dbgate.Privileges
+	objects    map[string]dbgate.Table // immutable once this channel accepts SQL
+	number     uint32
+	elapsed    func() time.Duration // DBeaver recording timeline
+	inTx       atomic.Bool
 }
 
 type dbSession struct {
@@ -127,7 +128,7 @@ func (b *Broker) reserveDB(v Visitor, id string, done <-chan struct{}, client st
 	}
 	s.instance, s.control = p.Instance, control
 	s.event = dbaudit.Event{
-		Session: auditID(), Policy: "sql-1-" + sqlDigest([]any{b.Directory.cat.Publisher.Audit.Deny, control})[:16],
+		Session: auditID(), Policy: "sql-2-" + sqlDigest([]any{b.Directory.cat.Publisher.Audit.Deny, control})[:16],
 		Protocol: p.Protocol, User: v.Principal, Database: p.Database, Role: p.User, Client: client, Connection: id,
 	}
 	if len(b.db) >= 128 {
@@ -257,6 +258,13 @@ func (s *dbSession) openChannel(ctx context.Context, ch *dbChannel) (*checkedDB,
 	conn, err := dbgate.Open(ctx, dbgate.Target{Protocol: p.Protocol, Address: p.Target, Database: p.Database, User: p.User, CA: dst.CA, Control: s.control, Secret: secret})
 	if err != nil {
 		return nil, err
+	}
+	// Always use the actual target role. An unavailable privilege snapshot
+	// must not change the live gateway policy or cause a second connection.
+	ch.privileges, err = dbgate.CapturePrivileges(ctx, conn)
+	if errors.Is(err, dbgate.ErrClosed) || ctx.Err() != nil {
+		conn.Close()
+		return nil, ErrHidden
 	}
 	// Capture the readable catalog on this same connection, before any user
 	// transaction. Native and JDBC clients do not open the portal's tree.

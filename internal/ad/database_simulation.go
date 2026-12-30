@@ -41,12 +41,14 @@ type SQLPlan struct {
 	Access string `json:"access"`
 }
 type SQLSelection struct {
-	From           time.Time `json:"from"`
-	Until          time.Time `json:"until"`
-	Contour        *string   `json:"contour"`
-	Protocol       string    `json:"protocol"`
-	IncludePrepare bool      `json:"includePrepare"`
-	Plans          []SQLPlan `json:"plans"`
+	From              time.Time `json:"from"`
+	Until             time.Time `json:"until"`
+	Contour           *string   `json:"contour"`
+	Protocol          string    `json:"protocol"`
+	IncludePrepare    bool      `json:"includePrepare"`
+	DBFilter          string    `json:"dbFilter"`
+	IncludePrivileges bool      `json:"includePrivileges"`
+	Plans             []SQLPlan `json:"plans"`
 }
 
 type SQLDraft struct {
@@ -59,22 +61,25 @@ type SQLDraft struct {
 
 type SQLExample struct {
 	policy.Comparison
-	Projected string    `json:"projected"`
-	Version   string    `json:"version"`
-	Session   string    `json:"session"`
-	Seq       int64     `json:"seq"`
-	At        time.Time `json:"at"`
-	Client    string    `json:"client"`
-	Channel   uint32    `json:"channel"`
-	Asset     string    `json:"asset"`
-	Subject   string    `json:"subject"`
-	Template  string    `json:"template"`
-	Stage     string    `json:"stage"`
-	Access    string    `json:"access"`
-	Tx        bool      `json:"tx"`
-	Original  string    `json:"original"`
-	Rule      string    `json:"rule"`
-	Outcome   string    `json:"outcome"`
+	Gateway    policy.Comparison   `json:"gateway"`
+	Privileges *dbgate.AccessFacts `json:"privileges,omitempty"`
+	DBResult   string              `json:"dbResult,omitempty"`
+	Projected  string              `json:"projected"`
+	Version    string              `json:"version"`
+	Session    string              `json:"session"`
+	Seq        int64               `json:"seq"`
+	At         time.Time           `json:"at"`
+	Client     string              `json:"client"`
+	Channel    uint32              `json:"channel"`
+	Asset      string              `json:"asset"`
+	Subject    string              `json:"subject"`
+	Template   string              `json:"template"`
+	Stage      string              `json:"stage"`
+	Access     string              `json:"access"`
+	Tx         bool                `json:"tx"`
+	Original   string              `json:"original"`
+	Rule       string              `json:"rule"`
+	Outcome    string              `json:"outcome"`
 	SQLObject
 }
 type SQLObject struct {
@@ -84,11 +89,14 @@ type SQLObject struct {
 }
 type SQLImpact struct {
 	SQLObject
-	Asset   string         `json:"asset"`
-	Summary policy.Summary `json:"summary"`
+	DBResults map[string]int `json:"dbResults,omitempty"`
+	Asset     string         `json:"asset"`
+	Summary   policy.Summary `json:"summary"`
 }
 
 type SQLReport struct {
+	Gateway    policy.Summary `json:"gateway"`
+	DBResults  map[string]int `json:"dbResults"`
 	Audience   string         `json:"audience"`
 	Selection  SQLSelection   `json:"selection"`
 	Engine     string         `json:"engine"`
@@ -142,6 +150,9 @@ func (d SQLDraft) validate(view SQLConfiguration) error {
 		return ErrConflict
 	}
 	s := d.Selection
+	if !slices.Contains([]string{"", "granted", "denied", "filtered", "conditional", "rejected", "indirect", "unknown", "rls", "bypass"}, s.DBFilter) {
+		return errors.New("выберите результат проверки прав в СУБД")
+	}
 	if s.From.IsZero() || !s.From.Before(s.Until) || len(s.Plans) == 0 || s.Protocol != "" && !isDB(s.Protocol) {
 		return errors.New("укажите период, СУБД и подключения")
 	}
@@ -206,7 +217,7 @@ func (b *Broker) SimulateSQL(ctx context.Context, admin string, d SQLDraft) (*SQ
 		next.access = p.Access
 		plans[p.ID] = next
 	}
-	r := &SQLReport{Engine: "sql/1", Selection: d.Selection, Revision: view.Revision, Draft: sqlDigest([]any{next.rules, next.user, next.group, d.Selection.Plans}),
+	r := &SQLReport{Engine: "sql/2", DBResults: map[string]int{}, Selection: d.Selection, Revision: view.Revision, Draft: sqlDigest([]any{next.rules, next.user, next.group, d.Selection.Plans, d.Selection.IncludePrivileges}),
 		Missing: map[string]int{}, Operations: map[string]int{}}
 	r.Audience = "all"
 	if d.Group != "" {
@@ -235,7 +246,24 @@ func (b *Broker) SimulateSQL(ctx context.Context, admin string, d SQLDraft) (*SQ
 				return
 			}
 		}
-		c := policy.Compare(f, base.evaluate, plans[id].evaluate)
+		dbResult := ""
+		if f.Parsed && f.Action.Name != "" && f.Stage != "denied" {
+			dbResult = dbgate.AccessResult(f.Action.Operation, f.Privileges)
+		}
+		if filter := d.Selection.DBFilter; filter != "" && filter != dbResult {
+			if f.Privileges == nil || !(filter == "rls" && f.Privileges.RLS == "active" || filter == "bypass" && f.Privileges.RLS == "bypass") {
+				return
+			}
+		}
+		if dbResult != "" {
+			r.DBResults[dbResult]++
+		}
+		gateway := policy.Compare(f, base.evaluate, plans[id].evaluate)
+		r.Gateway.Add(gateway)
+		c := gateway
+		if d.Selection.IncludePrivileges && dbResult != "" {
+			c = withDatabase(gateway, dbResult)
+		}
 		r.Summary.Add(c)
 		subject := f.Subject
 		if subject == "" {
@@ -272,10 +300,13 @@ func (b *Broker) SimulateSQL(ctx context.Context, admin string, d SQLDraft) (*SQ
 		r.Operations[obj.Operation]++
 		k := key{id, obj}
 		if objects[k] == nil && len(objects) < 500 {
-			objects[k] = &SQLImpact{SQLObject: obj, Asset: id}
+			objects[k] = &SQLImpact{SQLObject: obj, Asset: id, DBResults: map[string]int{}}
 		}
 		if row := objects[k]; row != nil {
 			row.Summary.Add(c)
+			if dbResult != "" {
+				row.DBResults[dbResult]++
+			}
 		} else {
 			r.Truncated = true
 		}
@@ -304,7 +335,7 @@ func (b *Broker) SimulateSQL(ctx context.Context, admin string, d SQLDraft) (*SQ
 			alias = hex.EncodeToString(factDigest(salt, subject)[:6])
 		}
 		projected, _ := plans[id].profile(f)
-		r.Examples = append(r.Examples, SQLExample{Projected: projected,
+		r.Examples = append(r.Examples, SQLExample{Gateway: gateway, Privileges: f.Privileges, DBResult: dbResult, Projected: projected,
 			Comparison: c, Version: e.Policy, Session: e.Session, Seq: e.Seq, At: e.At, Client: e.Client, Channel: e.Channel, Asset: id, Subject: alias,
 			Template: template, Stage: f.Stage, Access: f.Access, Tx: e.Tx, Original: original, Rule: e.Rule, Outcome: outcome, SQLObject: obj,
 		})
@@ -339,4 +370,21 @@ func (b *Broker) SimulateSQL(ctx context.Context, admin string, d SQLDraft) (*SQ
 		return nil, ErrDBAudit
 	}
 	return r, nil
+}
+
+// Restrict an already permitted action. A missing snapshot, an unknown
+// gateway decision or row-dependent predicates cannot become a grant.
+func withDatabase(gateway policy.Comparison, result string) policy.Comparison {
+	limit := func(d policy.Decision) policy.Decision {
+		if d.Effect != policy.Allow || result == "granted" {
+			return d
+		}
+		effect := policy.Unknown
+		switch result {
+		case "denied", "filtered", "rejected":
+			effect = policy.Deny
+		}
+		return policy.Decision{Effect: effect, Reason: "db-" + result}
+	}
+	return policy.Compare(gateway, func(c policy.Comparison) policy.Decision { return limit(c.Baseline) }, func(c policy.Comparison) policy.Decision { return limit(c.Draft) })
 }

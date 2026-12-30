@@ -30,7 +30,7 @@ func main() {
 	auth.Flags(flag.CommandLine, false)
 	flag.Parse()
 	if *version {
-		fmt.Println("Маяк 0.4.1")
+		fmt.Println("Маяк 0.4.2")
 		return
 	}
 	if flag.NArg() != 0 || *port < 1 || *port > 65535 {

@@ -177,8 +177,11 @@
  #sql-sim-meter::-moz-progress-bar{background:var(--accent)}
  #sql-sim-breakdown{container-type:inline-size}
  #sql-sim-breakdown :is(th,td){@apply p-2 border-b border-line align-top break-words max-w-56;overflow-wrap:anywhere}
- #sql-sim-breakdown th{@apply text-accent bg-soft sticky top-0}
- #sql-sim-breakdown td:nth-child(n+4){@apply text-right}
+ #sql-sim-breakdown th{@apply text-accent bg-soft sticky top-0;overflow-wrap:normal}
+ #sql-sim-breakdown :is(th,td):nth-child(n+4){@apply text-right}
+ @container (min-width:800px){
+  #sql-sim-objects td:nth-child(2){min-width:12.5rem}
+ }
  @container (max-width:680px){
   #sql-sim-breakdown :is(table,tbody){display:block}
   #sql-sim-breakdown thead{@apply sr-only}

@@ -22,10 +22,10 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 cd "$lab"
-touch views metadata
+touch views metadata privileges
 name=mayak-db-$(openssl rand -hex 8)
 mkdir -m 700 pg my
-for user in pgroot mysqlroot pgreader pgwriter myreader mywriter pgmeta mymeta; do
+for user in pgroot mysqlroot pgreader pgwriter myreader mywriter pgmeta mymeta pgrights myrights; do
     openssl rand -hex 21 > "$user.pass"
 done
 
@@ -110,6 +110,44 @@ GRANT USAGE ON SCHEMA public,reporting,archive TO catalog_reader;
 GRANT SELECT ON public.departments,public.employees,reporting.staff_roster,public.items_materialized TO catalog_reader;
 CREATE TABLE public.wide_table ($wide);
 GRANT SELECT ON public.wide_table TO catalog_reader;
+
+CREATE ROLE access_team;
+CREATE USER access_demo PASSWORD '$(cat pgrights.pass)';
+GRANT USAGE ON SCHEMA public TO access_team;
+GRANT access_team TO access_demo;
+CREATE TABLE ledger (id int PRIMARY KEY, label text);
+INSERT INTO ledger VALUES (1,'one'),(2,'two');
+GRANT SELECT,INSERT,UPDATE,DELETE ON ledger TO access_team;
+ALTER TABLE ledger ENABLE ROW LEVEL SECURITY;
+CREATE POLICY region ON ledger FOR SELECT TO access_team USING (id=1 AND label <> 'predicate-private');
+CREATE POLICY can_write ON ledger FOR INSERT TO access_team WITH CHECK (id=1);
+CREATE POLICY can_change ON ledger FOR UPDATE TO access_team USING (true) WITH CHECK (false);
+CREATE POLICY can_remove ON ledger FOR DELETE TO access_team USING (true);
+CREATE POLICY retain ON ledger AS RESTRICTIVE FOR DELETE TO PUBLIC USING (false);
+CREATE POLICY unrelated ON ledger FOR ALL TO analyst USING (true);
+CREATE TABLE sealed (id int);
+INSERT INTO sealed VALUES (1);
+ALTER TABLE sealed ENABLE ROW LEVEL SECURITY;
+GRANT SELECT ON sealed TO access_team;
+CREATE TABLE open_items (id int);
+INSERT INTO open_items VALUES (1);
+ALTER TABLE open_items ENABLE ROW LEVEL SECURITY;
+CREATE POLICY open_read ON open_items FOR SELECT TO PUBLIC USING (true);
+GRANT SELECT ON open_items TO access_team;
+CREATE TABLE own_items(id int);
+INSERT INTO own_items VALUES(1);
+ALTER TABLE own_items OWNER TO access_demo;
+ALTER TABLE own_items ENABLE ROW LEVEL SECURITY;
+CREATE TABLE forced_items(id int);
+INSERT INTO forced_items VALUES(1);
+ALTER TABLE forced_items OWNER TO access_demo;
+ALTER TABLE forced_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE forced_items FORCE ROW LEVEL SECURITY;
+CREATE VIEW access_view AS SELECT id FROM ledger;
+GRANT SELECT ON access_view TO access_team;
+CREATE TABLE restricted_columns(id int,label text);
+INSERT INTO restricted_columns VALUES (1,'private');
+GRANT SELECT(id), UPDATE(label) ON restricted_columns TO access_team;
 EOF
 cat > my/setup.sql <<EOF
 USE lab;
@@ -158,6 +196,22 @@ CREATE TABLE mixed_columns (
         REFERENCES departments(tenant_id,dept_id)
 ) ENGINE=InnoDB;
 GRANT SELECT (tenant_id,ref), INSERT ON lab.mixed_columns TO 'catalog_reader'@'%';
+
+CREATE ROLE 'access_team';
+CREATE USER 'access_demo'@'%' IDENTIFIED BY '$(cat myrights.pass)' REQUIRE SSL;
+CREATE TABLE ledger(id int PRIMARY KEY,label text);
+INSERT INTO ledger VALUES (1,'one'),(2,'two');
+CREATE TABLE restricted_columns(id int,label text);
+INSERT INTO restricted_columns VALUES (1,'private');
+CREATE VIEW access_view AS SELECT id FROM ledger;
+GRANT SELECT,INSERT,UPDATE,DELETE ON lab.ledger TO 'access_team';
+GRANT SELECT(id), UPDATE(label) ON lab.restricted_columns TO 'access_team';
+GRANT SELECT ON lab.access_view TO 'access_demo'@'%';
+GRANT 'access_team' TO 'access_demo'@'%';
+CREATE ROLE 'dormant_team';
+GRANT SELECT ON lab.restricted_columns TO 'dormant_team';
+GRANT 'dormant_team' TO 'access_demo'@'%';
+SET DEFAULT ROLE 'access_team' TO 'access_demo'@'%';
 EOF
 
 # The entrypoints drop privileges. Install private copies with the database

@@ -24,14 +24,15 @@ func (ch *dbChannel) indexObjects(tables []dbgate.Table) {
 }
 
 type sqlFacts struct {
-	Version int              `json:"version"`
-	Action  dbgate.SQLAction `json:"action"`
-	Stage   string           `json:"stage"`
-	Access  string           `json:"access"`
-	Subject string           `json:"subject"`
-	Groups  []string         `json:"groups"` // nil when unavailable, [] for a known empty set
-	Kind    string           `json:"kind"`
-	Parsed  bool             `json:"parsed"`
+	Privileges *dbgate.AccessFacts `json:"privileges,omitempty"`
+	Version    int                 `json:"version"`
+	Action     dbgate.SQLAction    `json:"action"`
+	Stage      string              `json:"stage"`
+	Access     string              `json:"access"`
+	Subject    string              `json:"subject"`
+	Groups     []string            `json:"groups"` // nil when unavailable, [] for a known empty set
+	Kind       string              `json:"kind"`
+	Parsed     bool                `json:"parsed"`
 }
 
 func (m *Manager) sqlAlias(kind, id string) string {
@@ -43,7 +44,7 @@ func (m *Manager) sqlAlias(kind, id string) string {
 
 func (s *dbSession) sqlFacts(ch *dbChannel, stage string, a dbgate.SQLAction, parsed bool) json.RawMessage {
 	m := s.manager
-	f := sqlFacts{Version: 1, Stage: stage, Action: a, Parsed: parsed, Access: "read", Subject: m.sqlAlias("account", s.visitor.ObjectID)}
+	f := sqlFacts{Version: 2, Stage: stage, Action: a, Parsed: parsed, Access: "read", Subject: m.sqlAlias("account", s.visitor.ObjectID)}
 	if s.control {
 		f.Access = "write"
 	}
@@ -57,8 +58,13 @@ func (s *dbSession) sqlFacts(ch *dbChannel, stage string, a dbgate.SQLAction, pa
 		slices.Sort(f.Groups)
 	}
 	if a.Name != "" {
+		f.Privileges = ch.privileges.Project(a)
 		f.Kind = "unknown"
-		if t, ok := ch.objects[a.Schema+"\x00"+a.Name]; ok {
+		t, ok := ch.objects[a.Schema+"\x00"+a.Name]
+		if !ok {
+			t = f.Privileges.Relation
+		}
+		if t.Kind != "" {
 			f.Kind = t.Kind
 			f.Action.Schema = t.Schema
 		}
@@ -87,8 +93,11 @@ func (m *Manager) sqlInput(e dbaudit.Event) sqlInput {
 		if f.Action.Object != "" {
 			f.Kind = "unknown"
 		}
-	} else if json.Unmarshal(e.SQLFacts, &f.sqlFacts) != nil || f.Version != 1 || !slices.Contains([]string{"query", "prepare", "denied"}, f.Stage) || f.Access != "read" && f.Access != "write" {
+	} else if json.Unmarshal(e.SQLFacts, &f.sqlFacts) != nil || (f.Version != 1 && f.Version != 2) || !slices.Contains([]string{"query", "prepare", "denied"}, f.Stage) || f.Access != "read" && f.Access != "write" {
 		f.missing = "format"
+	}
+	if f.Version != 2 || f.missing != "" {
+		f.Privileges = nil
 	}
 	return f
 }
