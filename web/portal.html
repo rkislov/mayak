@@ -499,21 +499,39 @@
      </label>
     </div>
    </section>
-   <section id="ssh-settings-access" class="tile flex flex-col min-h-0 min-w-0 gap-3 p-4">
+   <section id="ssh-settings-access" class="tile flex flex-col min-h-0 min-w-0 gap-3 p-4" aria-labelledby="ssh-settings-access-title">
     <div class="flex gap-2 items-center justify-between">
-     <h3 class="font-semibold">Аудиторы</h3>
+     <h3 id="ssh-settings-access-title" class="font-semibold">Аудиторы</h3>
      <span id="ssh-settings-reviewer-count" class="ssh-setting-count"></span>
     </div>
-    <p class="text-xs text-muted">Аудиторы видят команды и записи всех серверов SSH, включая прежние сеансы. Просмотр не даёт права останавливать сеансы или менять настройки.</p>
-    <input id="ssh-settings-reviewer-search" type="search" class="ad-field" placeholder="Имя пользователя" aria-label="Поиск аудитора" autocomplete="off" spellcheck="false">
-    <div class="overflow-auto min-h-0" id="ssh-settings-access-list">
-     <div id="ssh-settings-obsolete" class="mb-3" hidden>
-      <h4 class="text-sm font-medium">Вне списка пользователей</h4>
-      <p class="text-xs text-muted mt-1 mb-2">Этих учётных записей больше нет среди кандидатов. Перед сохранением снимите отметки.</p>
+    <div>
+     <p id="ssh-settings-access-target" class="text-sm font-mono font-medium text-accent break-all"></p>
+     <p class="text-xs text-muted mt-1">Доступ к эфиру и архиву этого сервера, включая прежние сеансы. Назначение даёт только право просмотра.</p>
+    </div>
+    <input id="ssh-settings-reviewer-search" type="search" class="ad-field" placeholder="Пользователь или группа AD" aria-label="Поиск по имени, логину или GUID группы AD" autocomplete="off" spellcheck="false">
+    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+     <label class="flex items-center gap-2 cursor-pointer">
+      <input id="ssh-settings-assigned" type="checkbox" class="size-4 accent-accent cursor-pointer" autocomplete="off">
+      Только назначенные
+     </label>
+     <button id="ssh-settings-find-groups" class="text-accent font-medium cursor-pointer hover:underline" aria-controls="ssh-settings-groups-section">К группам AD ↓</button>
+    </div>
+    <p id="ssh-settings-stale" class="text-xs rounded-xl p-2.5 bg-orange-100 text-orange-900" hidden>Данные AD устарели. Доступ по группам приостановлен. До синхронизации можно только снять прежние назначения.</p>
+    <div class="overflow-auto min-h-0 grid gap-4 content-start" id="ssh-settings-access-list">
+     <div id="ssh-settings-obsolete" hidden>
+      <h4 class="text-sm font-medium">Недоступные назначения</h4>
+      <p class="text-xs text-muted mt-1 mb-2">Снимите отметки перед сохранением.</p>
       <div id="ssh-settings-missing" class="grid gap-2"></div>
      </div>
-     <div id="ssh-settings-reviewers" class="grid gap-2"></div>
-     <p id="ssh-settings-no-match" class="text-xs text-muted" hidden>Пользователи не найдены.</p>
+     <div id="ssh-settings-users-section">
+      <h4 class="text-sm font-semibold mb-2">Пользователи</h4>
+      <div id="ssh-settings-reviewers" class="grid gap-2"></div>
+     </div>
+     <div id="ssh-settings-groups-section">
+      <h4 id="ssh-settings-groups-title" class="text-sm font-semibold mb-2" tabindex="-1">Группы AD</h4>
+      <div id="ssh-settings-groups" class="grid gap-2"></div>
+     </div>
+     <p id="ssh-settings-no-match" class="text-xs text-muted" hidden>Нет подходящих пользователей или групп.</p>
     </div>
    </section>
   </fieldset>

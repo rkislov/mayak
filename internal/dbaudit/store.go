@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -51,22 +52,24 @@ type record struct {
 }
 
 type journal struct {
-	info    os.FileInfo
-	records []record
-	last    Event
-	bad     bool
+	sshScope string
+	info     os.FileInfo
+	records  []record
+	last     Event
+	bad      bool
 }
 
 type Store struct {
-	mu       sync.Mutex
-	dir      string
-	domain   string
-	box      cipher.AEAD
-	sessions map[string]*journal
-	alerts   []Event
-	count    int
-	export   *exporter
-	closed   bool
+	mu        sync.Mutex
+	dir       string
+	domain    string
+	box       cipher.AEAD
+	sessions  map[string]*journal
+	alerts    []Event
+	sshAlerts map[string][]Event
+	count     int
+	export    *exporter
+	closed    bool
 }
 
 func Open(stateDir string, box cipher.AEAD, config Config) (*Store, error) {
@@ -227,8 +230,12 @@ func (s *Store) recover(id string, j *journal) error {
 		if err != nil {
 			return err
 		}
+		if len(j.records) == 0 {
+			j.sshScope = openingScope(e)
+		}
 		j.records = append(j.records, r)
 		j.last = summary(e)
+		j.last.SSHScope = j.sshScope
 		if e.Alert {
 			alerts = recent(alerts, j.last)
 		}
@@ -239,7 +246,7 @@ func (s *Store) recover(id string, j *journal) error {
 	}
 	s.count += len(j.records)
 	for _, a := range alerts {
-		s.alerts = recent(s.alerts, a)
+		s.indexAlert(a)
 	}
 	return nil
 }
@@ -251,10 +258,48 @@ func (s *Store) corrupt(id string, j *journal) error {
 		if s.domain == sshDomain {
 			j.last.Protocol, j.last.Kind = "ssh", "incident"
 		}
-		s.alerts = recent(s.alerts, j.last)
+		s.indexAlert(j.last)
 		log.Printf("Повреждён журнал сеанса %s. Чтение и запись этого сеанса остановлены", s.domain)
 	}
 	return ErrCorrupt
+}
+
+// SSHScopeID identifies the catalog address independently of changing card
+// names, logins or publication IDs. Metadata-only journals omit raw targets.
+func SSHScopeID(target string) string {
+	if target == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("mayak:ssh-server:" + strings.ToLower(target)))
+	return hex.EncodeToString(sum[:])
+}
+
+// Only the first authenticated record may establish a journal's server.
+// Older recordings carry the target in open.data. Never infer a server
+// from a current publication, an inspection or a later terminal event.
+func openingScope(e Event) string {
+	if e.Protocol != "ssh" || e.Kind != "open" {
+		return ""
+	}
+	if e.SSHScope != "" {
+		return e.SSHScope
+	}
+	var open struct {
+		Target string `json:"target"`
+	}
+	if json.Unmarshal(e.Data, &open) != nil {
+		return ""
+	}
+	return SSHScopeID(open.Target)
+}
+
+func (s *Store) SSHScope(session string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if j := s.sessions[session]; j != nil && !j.bad {
+		return j.sshScope
+	}
+	return ""
 }
 
 func summary(e Event) Event {
@@ -280,7 +325,7 @@ func (s *Store) Append(e Event) error {
 	if (s.domain == sshDomain) != (e.Protocol == "ssh") {
 		return errInvalid
 	}
-	if !sessionID.MatchString(e.Session) || len(e.Data) > maxData ||
+	if !sessionID.MatchString(e.Session) || len(e.Data) > maxData || len(e.SSHScope) > 64 ||
 		len(e.User)+len(e.Client)+len(e.Source)+len(e.Policy)+len(e.Connection)+len(e.Protocol)+len(e.Database)+len(e.Role)+len(e.Rule)+len(e.Kind)+len(e.Status) > 4096 ||
 		len(e.SQL)+len(e.Message) > 512<<10 {
 		return errInvalid
@@ -293,7 +338,7 @@ func (s *Store) Append(e Event) error {
 	j := s.sessions[e.Session]
 	fresh := j == nil
 	if fresh {
-		j = new(journal)
+		j = &journal{sshScope: openingScope(e)}
 	}
 	i := len(j.records)
 	e.Seq, e.At = int64(i+1), time.Now().UTC()
@@ -367,9 +412,10 @@ func (s *Store) Append(e Event) error {
 	}
 	j.records = append(j.records, r)
 	j.last = summary(e)
+	j.last.SSHScope = j.sshScope
 	s.count++
 	if e.Alert {
-		s.alerts = recent(s.alerts, j.last)
+		s.indexAlert(j.last)
 	}
 	if s.export != nil {
 		s.export.enqueue(j.last)
@@ -389,12 +435,45 @@ func (s *Store) limit(e Event) error {
 func (s *Store) writeIncident(e Event, rule string) Event {
 	e = summary(e)
 	e.Kind, e.Status, e.Rule, e.Alert = "incident", "error", rule, true
-	s.alerts = recent(s.alerts, e)
+	s.indexAlert(e)
 	if s.export != nil {
 		s.export.enqueue(e)
 	}
 	log.Print("Не удалось записать событие журнала SSH")
 	return e
+}
+
+// Keep a bounded head per SSH address too. Other servers' traffic must
+// not displace a reviewer's most recent alerts before access filtering.
+func (s *Store) indexAlert(e Event) {
+	s.alerts = recent(s.alerts, e)
+	if s.domain == sshDomain && e.SSHScope != "" {
+		if s.sshAlerts == nil {
+			s.sshAlerts = make(map[string][]Event)
+		}
+		s.sshAlerts[e.SSHScope] = recent(s.sshAlerts[e.SSHScope], e)
+	}
+}
+
+func (s *Store) SSHAlertsFor(scopes map[string]bool) ([]Event, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, errClosed
+	}
+	out := []Event{}
+	for scope, allowed := range scopes {
+		if !allowed {
+			continue
+		}
+		for _, e := range s.sshAlerts[scope] {
+			if len(out) == maxList && e.At.Before(out[len(out)-1].At) {
+				break
+			}
+			out = recent(out, e)
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) List(onlyAlerts bool) ([]Event, error) {
@@ -416,6 +495,12 @@ func (s *Store) List(onlyAlerts bool) ([]Event, error) {
 // SessionPage uses a stable order even if several files have exactly the
 // same timestamp. A cursor remains usable after its session gets new events.
 func (s *Store) SessionPage(before string) ([]Event, string, error) {
+	return s.SessionPageFor(before, nil)
+}
+
+// SessionPageFor filters before ordering and limiting the page. A cursor
+// must never point to a session hidden from the requesting reviewer.
+func (s *Store) SessionPageFor(before string, allowed func(string) bool) ([]Event, string, error) {
 	var cursor Event
 	if before != "" {
 		stamp, id, ok := strings.Cut(before, "/")
@@ -441,6 +526,9 @@ func (s *Store) SessionPage(before string) ([]Event, string, error) {
 	}
 	entries := make([]*Event, 0, len(s.sessions))
 	for _, j := range s.sessions {
+		if allowed != nil && !allowed(j.last.SSHScope) {
+			continue
+		}
 		if before == "" || order(&j.last, &cursor) > 0 {
 			entries = append(entries, &j.last)
 		}

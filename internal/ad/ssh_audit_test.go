@@ -99,14 +99,14 @@ func TestSSHAuditReviewAndStop(t *testing.T) {
 		}
 	}
 	const ordinary = "local:Reviewer" // principal matching is exact
-	if _, err := b.SSHAuditSummary(""); !errors.Is(err, ErrHidden) {
+	if _, err := b.SSHAuditPage(Visitor{Principal: ""}, true, ""); !errors.Is(err, ErrHidden) {
 		t.Fatal("anonymous summary")
 	}
-	if _, _, err := b.SSHAuditEvents("", id, 0); !errors.Is(err, ErrHidden) {
+	if _, _, err := b.SSHAuditEvents(Visitor{Principal: ""}, true, id, 0); !errors.Is(err, ErrHidden) {
 		t.Fatal("anonymous inspection")
 	}
 	for _, admin := range []string{ordinary, sshReviewer} {
-		view, err := b.SSHAuditSummary(admin)
+		view, err := b.SSHAuditPage(Visitor{Principal: admin}, true, "")
 		if err != nil || view.Full != (admin == sshReviewer) || len(view.Sessions) != 1 || len(view.Alerts) != 1 ||
 			len(view.Active) != 1 || view.Active[0] != id || view.Alerts[0].Rule != "restricted" {
 			t.Fatal("incorrect summary or reviewer status", err)
@@ -119,7 +119,7 @@ func TestSSHAuditReviewAndStop(t *testing.T) {
 		}
 	}
 	for _, admin := range []string{ordinary, sshReviewer} {
-		events, more, err := b.SSHAuditEvents(admin, id, 0)
+		events, more, err := b.SSHAuditEvents(Visitor{Principal: admin}, true, id, 0)
 		if err != nil || more || len(events) != 7 {
 			t.Fatal("missing SSH history", err)
 		}
@@ -150,7 +150,7 @@ func TestSSHAuditReviewAndStop(t *testing.T) {
 	}
 	// Both inspections are separate from the terminal. Reading their own
 	// history or polling beyond the last event must not generate more reads.
-	view, err := b.SSHAuditSummary(sshReviewer)
+	view, err := b.SSHAuditPage(Visitor{Principal: sshReviewer}, true, "")
 	if err != nil || len(view.Sessions) != 3 {
 		t.Fatal("missing inspection histories", err)
 	}
@@ -163,17 +163,17 @@ func TestSSHAuditReviewAndStop(t *testing.T) {
 			t.Fatal("incorrect inspection metadata")
 		}
 		seen[e.User] = true
-		if _, _, err := b.SSHAuditEvents(sshReviewer, e.Session, 0); err != nil {
+		if _, _, err := b.SSHAuditEvents(Visitor{Principal: sshReviewer}, true, e.Session, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if !seen[ordinary] || !seen[sshReviewer] {
 		t.Fatal("inspection identity missing")
 	}
-	if events, more, err := b.SSHAuditEvents(sshReviewer, id, 7); err != nil || more || len(events) != 0 {
+	if events, more, err := b.SSHAuditEvents(Visitor{Principal: sshReviewer}, true, id, 7); err != nil || more || len(events) != 0 {
 		t.Fatal("wrong tail cursor", err)
 	}
-	view, err = b.SSHAuditSummary(sshReviewer)
+	view, err = b.SSHAuditPage(Visitor{Principal: sshReviewer}, true, "")
 	if err != nil || len(view.Sessions) != 3 {
 		t.Fatal("recursive inspection", err)
 	}
@@ -203,7 +203,7 @@ func TestSSHAuditReviewAndStop(t *testing.T) {
 	}
 	restored := &Broker{Directory: m}
 	t.Cleanup(restored.Close)
-	tail, more, err := restored.SSHAuditEvents(sshReviewer, id, 7)
+	tail, more, err := restored.SSHAuditEvents(Visitor{Principal: sshReviewer}, true, id, 7)
 	if err != nil || more || len(tail) != 2 || tail[0].Kind != "stop" || !strings.Contains(tail[0].Message, ordinary) ||
 		tail[1].Kind != "close" || tail[1].Status != "stopped" {
 		t.Fatal("stop or close missing after restart", err)

@@ -21,15 +21,16 @@ import (
 // SSHServerPolicy covers every login and client for one exact catalog host:port.
 // Host keys, credentials and the list of destinations never come from the editor.
 type SSHServerPolicy struct {
-	Target string `json:"target"`
+	Target    string   `json:"target"`
+	Reviewers []string `json:"reviewers"`
+	Groups    []string `json:"groups"`
 	sshgate.Policy
 }
 
 type SSHSettingsEdit struct {
-	Revision  string            `json:"revision"`
-	Enabled   *bool             `json:"enabled"`
-	Reviewers []string          `json:"reviewers"`
-	Servers   []SSHServerPolicy `json:"servers"`
+	Revision string            `json:"revision"`
+	Enabled  *bool             `json:"enabled"`
+	Servers  []SSHServerPolicy `json:"servers"`
 }
 
 type SSHServerView struct {
@@ -49,13 +50,14 @@ type SSHOperation struct {
 }
 
 type SSHSettingsView struct {
-	Revision   string          `json:"revision"`
-	Enabled    bool            `json:"enabled"`
-	Required   bool            `json:"required"`
-	Reviewers  []string        `json:"reviewers"`
-	Candidates []SSHReviewer   `json:"candidates"`
-	Operations []SSHOperation  `json:"operations"`
-	Servers    []SSHServerView `json:"servers"`
+	Revision    string          `json:"revision"`
+	Enabled     bool            `json:"enabled"`
+	Required    bool            `json:"required"`
+	Groups      []Group         `json:"groups"`
+	GroupsStale bool            `json:"groupsStale"`
+	Candidates  []SSHReviewer   `json:"candidates"`
+	Operations  []SSHOperation  `json:"operations"`
+	Servers     []SSHServerView `json:"servers"`
 }
 
 // Only the encrypted representation of this immutable snapshot goes to disk.
@@ -63,7 +65,8 @@ type SSHSettingsView struct {
 type sshSettings struct {
 	Revision  string
 	Enabled   bool
-	Reviewers []string
+	Version   int
+	Reviewers []string `json:"Reviewers,omitempty"` // Old global grants, used only during migration.
 	LocalIDs  map[string]string
 	Servers   []SSHServerPolicy
 	sealed    []byte
@@ -85,18 +88,23 @@ func (m *Manager) restoreSSHSettings(data []byte) error {
 	}
 	defer clear(raw)
 	var cfg sshSettings
-	if json.Unmarshal(raw, &cfg) != nil || cfg.Revision == "" || cfg.Enabled && len(cfg.Reviewers) == 0 {
+	if json.Unmarshal(raw, &cfg) != nil || cfg.Revision == "" || (cfg.Version != 0 && cfg.Version != 2) {
 		return bad
 	}
-	// A deployment that now mandates capture supersedes an earlier opt-out.
-	if !cfg.Enabled && m.cat.Publisher.SSHAudit != nil {
-		return nil
-	}
-	for _, s := range cfg.Servers {
-		if s.Mode == "" || s.Validate() != nil {
+	// A legacy snapshot granted access to all its destinations. Migrate
+	// only those addresses, retaining the original local account bindings.
+	for i := range cfg.Servers {
+		s := &cfg.Servers[i]
+		if cfg.Version == 0 {
+			s.Reviewers = append([]string{}, cfg.Reviewers...)
+			s.Groups = []string{}
+		}
+		if s.Mode == "" || s.Validate() != nil || s.Reviewers == nil || s.Groups == nil ||
+			cfg.Enabled && len(s.Reviewers)+len(s.Groups) == 0 {
 			return bad
 		}
 	}
+	cfg.Reviewers = nil
 	cfg.sealed = data
 	m.sshSettings.Store(&cfg)
 	return nil
@@ -104,7 +112,7 @@ func (m *Manager) restoreSSHSettings(data []byte) error {
 
 func (m *Manager) sshRecordingEnabled() bool {
 	if cfg := m.sshSettings.Load(); cfg != nil {
-		return cfg.Enabled
+		return cfg.Enabled || m.cat.Publisher.SSHAudit != nil
 	}
 	return m.cat.Publisher != nil && m.cat.Publisher.SSHAudit != nil
 }
@@ -112,6 +120,11 @@ func (m *Manager) sshRecordingEnabled() bool {
 func (m *Manager) sshAccess(d destination) (bool, sshgate.Policy) {
 	p := m.cat.Publisher
 	if cfg := m.sshSettings.Load(); cfg != nil {
+		// Making recording mandatory overrides an earlier opt-out, while
+		// leaving the saved reviewer restrictions in place.
+		if !cfg.Enabled && p.SSHAudit != nil {
+			return true, p.sshPolicy(d)
+		}
 		for _, s := range cfg.Servers {
 			if s.Target == d.Target {
 				return cfg.Enabled, s.Policy
@@ -128,13 +141,6 @@ func (m *Manager) boundReviewer(name, id string) bool {
 	}
 	u, ok := m.Local.Current(id)
 	return ok && name == "local:"+u.Username
-}
-
-// SSHObserver grants read-only access to explicitly assigned local identities.
-// Older catalogs name administrators only, so they cannot grant a new role.
-func (m *Manager) SSHObserver(v Visitor) bool {
-	cfg := m.sshSettings.Load()
-	return v.Local && cfg != nil && v.ObjectID != "" && cfg.LocalIDs[v.Principal] == v.ObjectID && m.boundReviewer(v.Principal, v.ObjectID)
 }
 
 // The HTTP layer also requires a current administrator session. Policy managers
@@ -173,7 +179,11 @@ func (b *Broker) sshConfiguration() (SSHSettingsView, map[string]string) {
 	m := b.Directory
 	p := m.cat.Publisher
 	v := SSHSettingsView{Enabled: m.sshRecordingEnabled(), Required: p.SSHAudit != nil,
-		Reviewers: []string{}, Candidates: []SSHReviewer{}, Servers: []SSHServerView{}}
+		Candidates: []SSHReviewer{}, Servers: []SSHServerView{}}
+	v.Groups, v.GroupsStale = m.sshGroupOptions()
+	if v.Groups == nil {
+		v.Groups = []Group{}
+	}
 	ids := map[string]string{}
 	userRev := ""
 	if m.Local != nil {
@@ -197,23 +207,22 @@ func (b *Broker) sshConfiguration() (SSHSettingsView, map[string]string) {
 	}
 	slices.SortFunc(v.Candidates, func(a, b SSHReviewer) int { return strings.Compare(a.Principal, b.Principal) })
 	rev := "initial"
+	byTarget := map[string]SSHServerPolicy{}
+	var defaults []string
 	if cfg := m.sshSettings.Load(); cfg != nil {
 		rev = cfg.Revision
-		for _, name := range cfg.Reviewers {
-			// Never silently reassign a grant on a password reset, edit or
-			// recreation. A fresh account must be checked explicitly.
-			if bound := cfg.LocalIDs[name]; bound != "" && ids[name] != "" && ids[name] != bound {
-				continue
-			}
-			v.Reviewers = append(v.Reviewers, name)
+		for _, server := range cfg.Servers {
+			server.Reviewers = slices.DeleteFunc(slices.Clone(server.Reviewers), func(name string) bool {
+				// Do not preselect a reused login after account edits.
+				return ids[name] != "" && cfg.LocalIDs[name] != ids[name]
+			})
+			byTarget[server.Target] = server
 		}
 	} else if p.SSHAudit != nil {
 		for _, name := range p.SSHAudit.Reviewers {
-			// In a legacy catalog only administrators have this permission.
-			if slices.ContainsFunc(v.Candidates, func(c SSHReviewer) bool { return c.Principal == name && !c.Admin }) {
-				continue
+			if !slices.ContainsFunc(v.Candidates, func(c SSHReviewer) bool { return c.Principal == name && !c.Admin }) {
+				defaults = append(defaults, name)
 			}
-			v.Reviewers = append(v.Reviewers, name)
 		}
 	}
 	for _, name := range operation.Names() {
@@ -239,7 +248,14 @@ func (b *Broker) sshConfiguration() (SSHSettingsView, map[string]string) {
 		policy.Alert = append([]string{}, policy.Alert...)
 		list := append([]string{}, names[strings.ToLower(d.Target)]...)
 		slices.Sort(list)
-		v.Servers = append(v.Servers, SSHServerView{SSHServerPolicy: SSHServerPolicy{Target: d.Target, Policy: policy}, Names: list})
+		server, ok := byTarget[d.Target]
+		if !ok {
+			server.Reviewers = defaults
+		}
+		server.Target, server.Policy = d.Target, policy
+		server.Reviewers = append([]string{}, server.Reviewers...)
+		server.Groups = append([]string{}, server.Groups...)
+		v.Servers = append(v.Servers, SSHServerView{SSHServerPolicy: server, Names: list})
 	}
 	slices.SortFunc(v.Servers, func(a, b SSHServerView) int { return strings.Compare(a.Target, b.Target) })
 	raw, _ := json.Marshal([]any{rev, userRev, m.state.Settings.Revision, v})
@@ -265,35 +281,54 @@ func validateSSHSettings(e SSHSettingsEdit, view SSHSettingsView, ids map[string
 	if e.Revision != view.Revision {
 		return nil, ErrConflict
 	}
-	if e.Enabled == nil || e.Reviewers == nil || e.Servers == nil || len(e.Servers) != len(view.Servers) {
+	if e.Enabled == nil || e.Servers == nil || len(e.Servers) != len(view.Servers) {
 		return nil, errors.New("укажите режим записи, аудиторов и параметры каждой цели SSH")
 	}
 	if view.Required && !*e.Enabled {
 		return nil, errors.New("обязательная запись задана в каталоге сервера")
 	}
-	if *e.Enabled && len(e.Reviewers) == 0 {
-		return nil, errors.New("назначьте хотя бы одного аудитора")
+	cfg := &sshSettings{Version: 2, Revision: rand.Text(), Enabled: *e.Enabled, LocalIDs: map[string]string{}, Servers: []SSHServerPolicy{}}
+	groups := map[string]bool{}
+	for _, g := range view.Groups {
+		groups[g.ID] = true
 	}
-	cfg := &sshSettings{Revision: rand.Text(), Enabled: *e.Enabled, LocalIDs: map[string]string{}, Reviewers: slices.Clone(e.Reviewers)}
-	slices.Sort(cfg.Reviewers)
-	for i, name := range cfg.Reviewers {
-		id, ok := ids[name]
-		if !ok || i > 0 && cfg.Reviewers[i-1] == name {
-			return nil, errors.New("выберите действующих аудиторов без повторений")
-		}
-		if id != "" {
-			cfg.LocalIDs[name] = id
-		}
-	}
-	remaining := map[string]bool{}
+	remaining := map[string]SSHServerView{}
 	for _, s := range view.Servers {
-		remaining[s.Target] = true
+		remaining[s.Target] = s
 	}
 	for _, s := range e.Servers {
-		if !remaining[s.Target] {
+		current, ok := remaining[s.Target]
+		if !ok {
 			return nil, errors.New("неизвестный или повторяющийся адрес SSH")
 		}
 		delete(remaining, s.Target)
+		if s.Reviewers == nil || s.Groups == nil || cfg.Enabled && len(s.Reviewers)+len(s.Groups) == 0 {
+			return nil, fmt.Errorf("%s — назначьте аудитора или группу AD для каждого записываемого сервера", s.Target)
+		}
+		s.Reviewers = slices.Clone(s.Reviewers)
+		slices.Sort(s.Reviewers)
+		for i, name := range s.Reviewers {
+			id, ok := ids[name]
+			if !ok || i > 0 && s.Reviewers[i-1] == name {
+				return nil, fmt.Errorf("%s — выберите действующих аудиторов без повторений", s.Target)
+			}
+			if id != "" {
+				cfg.LocalIDs[name] = id
+			}
+		}
+		s.Groups = slices.Clone(s.Groups)
+		slices.Sort(s.Groups)
+		for i, id := range s.Groups {
+			known := groups[id]
+			if view.GroupsStale {
+				// Offline edits may preserve or revoke an existing assignment,
+				// never move one to a different host.
+				known = slices.Contains(current.Groups, id)
+			}
+			if !validID(id) || !known || i > 0 && s.Groups[i-1] == id {
+				return nil, fmt.Errorf("%s — проверьте синхронизацию AD и выберите группы без повторений", s.Target)
+			}
+		}
 		if s.Mode == "" || s.Allow == nil || s.Deny == nil || s.Alert == nil {
 			return nil, errors.New("для каждого узла нужны режим и три списка правил")
 		}
@@ -359,7 +394,12 @@ func (b *Broker) SaveSSHConfiguration(ctx context.Context, admin string, edit SS
 	if cfg.Enabled {
 		mode = "полная запись"
 	}
-	msg := fmt.Sprintf("Сохранены настройки SSH · %s · серверов %d · аудиторов %d", mode, len(cfg.Servers), len(cfg.Reviewers))
+	users, groups := 0, 0
+	for _, s := range cfg.Servers {
+		users += len(s.Reviewers)
+		groups += len(s.Groups)
+	}
+	msg := fmt.Sprintf("Сохранены настройки SSH · %s · серверов %d · назначений пользователей %d · назначений групп AD %d", mode, len(cfg.Servers), users, groups)
 	if logChange("ok", msg) != nil {
 		log.Printf("SSH · сбой записи подтверждения изменения %s", change.Connection)
 	}

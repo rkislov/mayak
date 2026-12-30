@@ -98,7 +98,7 @@ func (s *Service) start(w http.ResponseWriter, t ticket) *session {
 	operator, allowed := s.roles[t.principal]
 	visitor := ad.Visitor{Principal: t.principal, Authenticated: t.authenticated}
 	if s.Directory != nil {
-		_, visitor.ObjectID = s.Directory.Cards(visitor)
+		visitor.ObjectID = s.Directory.PortalObjectID(visitor)
 		allowed = allowed || visitor.ObjectID != ""
 	}
 	grant := ad.Grant{Operator: operator}
@@ -251,13 +251,14 @@ func (s *Service) Protect(next http.Handler) http.Handler {
 		s.mu.Lock()
 		// A directory administrator may have signed in before receiving a
 		// first grant. Pin its AD object as soon as it becomes available.
-		if s.Directory != nil && !v.user.Local && v.user.Visitor.ObjectID == "" && strings.HasPrefix(r.URL.Path, "/api/desktops") {
-			_, v.user.Visitor.ObjectID = s.Directory.Cards(v.user.Visitor)
+		if s.Directory != nil && !v.user.Local && v.user.Visitor.ObjectID == "" &&
+			(r.URL.Path == "/" || strings.HasPrefix(r.URL.Path, "/api/desktops") || strings.HasPrefix(r.URL.Path, "/api/ssh-audit")) {
+			v.user.Visitor.ObjectID = s.Directory.PortalObjectID(v.user.Visitor)
 		}
 		id := v.user
 		id.Synced = s.synced
 		s.mu.Unlock()
-		if s.Directory != nil && !id.Admin && id.Local {
+		if s.Directory != nil && !id.Admin {
 			id.SSHAuditor = s.Directory.SSHObserver(id.Visitor)
 		}
 		ctx, cancel := context.WithCancel(context.WithValue(r.Context(), identityKey{}, id))

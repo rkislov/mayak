@@ -283,3 +283,66 @@ func TestSessionPageTiesAndNewActivity(t *testing.T) {
 		t.Fatal("accepted bad cursor")
 	}
 }
+
+func TestSSHScopedCursorAndRecovery(t *testing.T) {
+	dir, key := t.TempDir(), testBox(t)
+	s := testSSH(t, dir, key, Config{})
+	first, second := SSHScopeID("shell.test:22"), SSHScopeID("shell.test:2222")
+	allowed := func(scope string) bool { return scope == first }
+	// A later event or a presentation attribute must never move a journal
+	// to another server, even when the publication name is identical.
+	for i := range maxList + 3 {
+		e := sshEvent("open")
+		e.Session = fmt.Sprintf("%032x", i)
+		e.SSHScope = first
+		if i == 0 {
+			e.SSHScope = ""
+			e.Data = json.RawMessage(`{"target":"SHELL.test:22"}`)
+		}
+		if i > maxList {
+			e.SSHScope = second
+		}
+		appendEvent(t, s, e)
+		if i == 0 || i > maxList {
+			e.Kind, e.Alert, e.SSHScope = "denied", true, first
+			appendEvent(t, s, e)
+		}
+	}
+	// Fill the global alert window with the second server only.
+	flood := sshEvent("denied")
+	flood.Session = fmt.Sprintf("%032x", maxList+2)
+	flood.Alert = true
+	for range maxList {
+		appendEvent(t, s, flood)
+	}
+	for i := range 2 {
+		if i == 1 {
+			s.Close()
+			s = testSSH(t, dir, key, Config{})
+		}
+		single, err := s.SSHAlertsFor(map[string]bool{first: true})
+		if err != nil || len(single) != 1 || single[0].SSHScope != first {
+			t.Fatal("other server displaced the only authorized alert", err)
+		}
+		head, next, err := s.SessionPageFor("", allowed)
+		if err != nil || len(head) != maxList || next == "" {
+			t.Fatal("missing filtered first page", err)
+		}
+		tail, last, err := s.SessionPageFor(next, allowed)
+		if err != nil || len(tail) != 1 || last != "" {
+			t.Fatal("missing filtered tail", err)
+		}
+		for _, e := range append(head, tail...) {
+			if e.SSHScope != first || s.SSHScope(e.Session) != first {
+				t.Fatal("mismatched server in cursor")
+			}
+		}
+		if got := s.SSHScope(fmt.Sprintf("%032x", maxList+2)); got != second {
+			t.Fatal("later event changed opening scope")
+		}
+		only, next, err := s.SessionPageFor("", func(scope string) bool { return scope == second })
+		if err != nil || len(only) != 2 || next != "" {
+			t.Fatal("other host affected page length or cursor", err)
+		}
+	}
+}

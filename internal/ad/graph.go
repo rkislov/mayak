@@ -29,11 +29,15 @@ type graph struct {
 	names    map[string]string
 	bySID    map[string]string
 	children map[string][]string
+	parents  map[string][]string
 	users    map[string]person
 }
 
 func newGraph() *graph {
-	return &graph{names: make(map[string]string), isGroup: make(map[string]bool), bySID: make(map[string]string), children: make(map[string][]string), users: make(map[string]person)}
+	return &graph{
+		names: make(map[string]string), isGroup: make(map[string]bool), bySID: make(map[string]string),
+		children: make(map[string][]string), parents: make(map[string][]string), users: make(map[string]person),
+	}
 }
 
 var badEntry = errors.New("неполная или неоднозначная запись AD")
@@ -79,6 +83,7 @@ func (g *graph) add(entry *ldap.Entry) error {
 		g.isGroup[id] = true
 		g.names[id] = entry.GetEqualFoldAttributeValue("sAMAccountName")
 		g.bySID[sid] = id
+		g.parents[id] = parents
 		for _, p := range parents {
 			g.children[p] = append(g.children[p], id)
 		}

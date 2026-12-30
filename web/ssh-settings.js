@@ -20,9 +20,10 @@
   }
   function payload(s) {
     return {
-      revision:s.revision, enabled:el('enabled').checked, reviewers:[...s.reviewers].sort(),
+      revision:s.revision, enabled:el('enabled').checked,
       servers:s.servers.map(server => ({
         target:server.target, mode:server.mode,
+        reviewers:[...server.reviewers].sort(), groups:[...server.groups].sort(),
         allow:server.mode === 'controlled' ? [...server.allow] : [],
         deny:server.mode === 'controlled' ? names(server.deny) : [],
         alert:names(server.alert)
@@ -31,10 +32,13 @@
   }
   function validate(s,data) {
     if (s.required && !data.enabled) return 'На этом шлюзе запись обязательна.';
-    if (data.reviewers.some(name => !s.available.has(name))) return 'Снимите отметки с аудиторов вне списка пользователей.';
-    if (data.enabled && !data.reviewers.length) return 'Выберите хотя бы одного аудитора для просмотра записей.';
     for (const server of data.servers) {
       const prefix = server.target + ' · ';
+      if (server.reviewers.some(name => !s.users.has(name)) ||
+          (!s.groupsStale && server.groups.some(id => !s.groups.has(id))))
+        return prefix + 'Снимите отметки с недоступных пользователей или групп.';
+      if (data.enabled && !server.reviewers.length && !server.groups.length)
+        return prefix + 'Выберите хотя бы одного аудитора или группу AD.';
       if (!data.enabled && (server.mode === 'controlled' || server.alert.length))
         return prefix + 'Перед отключением записи выберите интерактивный режим и очистите тревоги.';
       if (server.mode === 'controlled' && !server.allow.length)
@@ -60,7 +64,6 @@
     put('requirement',s.required ? 'Запись обязательна по настройкам шлюза.' : data.enabled ?
       'Маяк сохраняет команды и вывод SSH на всех серверах.' :
       'В новых сеансах сохранятся только сведения о подключении. Прежние записи останутся доступны аудиторам.');
-    put('reviewer-count','Выбрано · '+s.reviewers.size);
     for (const [i,server] of data.servers.entries()) {
       const marked = !same(server,s.original.servers[i]);
       const row = s.servers[i].button;
@@ -68,9 +71,14 @@
       row.setAttribute('aria-pressed',String(i === s.index));
       const mode = server.mode === 'controlled' ? 'Строгий' : 'Интерактивный';
       row.querySelector('small').textContent = mode + (marked ? ' · Изменён' : '');
+      const users = server.reviewers.length, groups = server.groups.length;
+      row.dataset.unassigned = String(data.enabled && !users && !groups);
+      row.querySelector('.ssh-setting-access').textContent = users || groups ?
+        'Пользователи '+users+' · Группы '+groups : 'Нет аудиторов';
     }
     const current = data.servers[s.index];
     if (current) {
+      put('reviewer-count','Выбрано · '+(current.reviewers.length + current.groups.length));
       el('controlled').disabled = !data.enabled && current.mode !== 'controlled';
       const strict = current.mode === 'controlled';
       const hadRules = s.original.servers[s.index].mode === 'controlled';
@@ -114,6 +122,7 @@
     const server = s.servers[index];
     el('empty').hidden = !!server;
     el('server').hidden = !server;
+    el('access').hidden = !server;
     if (server) {
       put('name',server.names.join(' · ') || server.target);
       put('target',server.names.length ? server.target : '');
@@ -128,6 +137,11 @@
         el('allow').append(checkbox(name,name,usage,server.allow,update));
       if (!s.operations.length) el('allow').append(node('p','Нет доступных операций.','text-sm text-muted'));
       el('editor').scrollTop = 0;
+      put('access-target',server.target);
+      el('reviewer-search').value = '';
+      el('assigned').checked = false;
+      el('access').scrollTop = 0;
+      filterReviewers();
     }
     update();
   }
@@ -142,17 +156,71 @@
     put('server-count',count+' / '+state.servers.length);
   }
   function filterReviewers() {
+    const s = state;
+    const server = s.servers[s.index], original = s.original.servers[s.index];
     const needle = el('reviewer-search').value.toLowerCase().trim();
-    let visible = 0, missing = 0;
-    for (const input of el('access-list').querySelectorAll('input')) {
-      const row = input.parentElement;
-      row.hidden = !input.value.toLowerCase().includes(needle);
-      if (row.hidden) continue;
-      visible++;
-      if (row.parentElement === el('missing')) missing++;
+    const assigned = el('assigned').checked;
+    const changed = () => {
+      update();
+      if (assigned) filterReviewers();
+    };
+    const matches = (id,name,selected) => (!assigned || selected.has(id)) &&
+      (!needle || id.toLowerCase().includes(needle) || name.toLowerCase().includes(needle));
+    const missing = el('missing');
+    missing.replaceChildren();
+    for (const name of original.reviewers) {
+      if (!s.users.has(name) && matches(name,'',server.reviewers))
+        missing.append(checkbox(name,name,'Пользователь недоступен',server.reviewers,changed));
     }
-    el('obsolete').hidden = !missing;
-    el('no-match').hidden = !!visible;
+    const groups = new Map(s.groups);
+    for (const id of original.groups) {
+      if (groups.has(id)) continue;
+      if (s.groupsStale) groups.set(id,'Группа AD');
+      else if (matches(id,'',server.groups))
+        missing.append(checkbox(id,id,'Группа AD недоступна',server.groups,changed));
+    }
+    // Load large candidate lists in batches and show assignments first.
+    function show(list,items,selected,isGroup) {
+      const box = el(list);
+      box.replaceChildren();
+      const checked = [], rest = [];
+      for (const [id,label] of items) {
+        if (matches(id,isGroup ? label : '',selected))
+          (selected.has(id) ? checked : rest).push([id,label]);
+      }
+      const rows = checked.concat(rest);
+      let offset = 0;
+      const more = node('button','','choice text-accent bg-soft');
+      function nextPage() {
+        more.remove();
+        const page = rows.slice(offset,offset+25);
+        for (const [id,label] of page) {
+          const item = checkbox(id,isGroup ? label : id,isGroup ? id : label,selected,changed);
+          if (isGroup && s.groupsStale && !original.groups.includes(id))
+            item.querySelector('input').disabled = true;
+          box.append(item);
+        }
+        offset += page.length;
+        if (offset < rows.length) {
+          more.textContent = 'Показать ещё · осталось '+(rows.length-offset);
+          box.append(more);
+        }
+      }
+      more.onclick = nextPage;
+      nextPage();
+      return rows.length;
+    }
+    const usersFound = show('reviewers',s.users,server.reviewers,false);
+    const groupsFound = show('groups',groups,server.groups,true);
+    const emptyAD = !groups.size && !assigned && !needle;
+    if (emptyAD) el('groups').append(node('p','Чтобы назначить группы, синхронизируйте Active Directory и обновите список.','text-xs text-muted'));
+    el('stale').hidden = !s.groupsStale || !groups.size;
+    el('obsolete').hidden = !missing.childElementCount;
+    el('users-section').hidden = !usersFound;
+    el('groups-section').hidden = !groupsFound && !emptyAD;
+    el('find-groups').hidden = !groupsFound || !usersFound;
+    el('no-match').hidden = !!(missing.childElementCount || usersFound || groupsFound || emptyAD);
+    el('access-list').scrollTop = 0;
   }
 
   function populate(s,data) {
@@ -163,10 +231,13 @@
     s.servers = (data.servers || []).map(server => ({
       target:server.target,names:server.names || [],active:server.active || 0,
       mode:server.mode,allow:new Set(server.allow || []),
+      reviewers:new Set(server.reviewers || []),groups:new Set(server.groups || []),
       deny:(server.deny || []).join(', '),alert:(server.alert || []).join(', ')
     }));
     s.operations = data.operations || [];
-    s.reviewers = new Set(data.reviewers || []);
+    s.users = new Map((data.candidates || []).map(u => [u.principal,u.admin ? 'Администратор' : 'Только просмотр']));
+    s.groups = new Map((data.groups || []).map(g => [g.id,g.name]));
+    s.groupsStale = !!data.groupsStale;
     el('enabled').checked = !!data.enabled;
     el('servers').replaceChildren();
     s.servers.forEach((server,i) => {
@@ -175,25 +246,14 @@
       button.append(node('bdi',server.names.join(' · ') || server.target,'block text-sm font-semibold'));
       if (server.names.length) button.append(node('span',server.target,'block text-xs text-muted font-mono mt-1'));
       button.append(node('small','','text-xs text-accent block mt-2'));
+      button.append(node('span','','ssh-setting-access block text-xs text-muted mt-1'));
       button.onclick = () => {
         choose(i);
         if (matchMedia('(max-width:999px)').matches) el('editor').scrollIntoView({block:'start'});
       };
       el('servers').append(button);
     });
-    el('reviewers').replaceChildren();
-    el('missing').replaceChildren();
-    const available = s.available = new Set();
-    for (const {principal,admin} of data.candidates || []) {
-      available.add(principal);
-      el('reviewers').append(checkbox(principal,principal,admin ? 'Администратор' : 'Только просмотр',s.reviewers,update));
-    }
-    for (const principal of s.reviewers) {
-      if (!available.has(principal))
-        el('missing').append(checkbox(principal,principal,'Прежнее назначение',s.reviewers,update));
-    }
     el('server-search').value = el('reviewer-search').value = '';
-    filterReviewers();
     filterServers();
     el('loading').hidden = true;
     el('layout').hidden = false;
@@ -206,9 +266,9 @@
     state = null;
     confirm.close();
     el('apply').onclick = null;
-    for (const id of ['servers','reviewers','missing','allow','changes']) el(id).replaceChildren();
+    for (const id of ['servers','reviewers','groups','missing','allow','changes']) el(id).replaceChildren();
     for (const id of ['deny','alert','reviewer-search','server-search']) el(id).value = '';
-    for (const id of ['name','target','active','requirement','status','description','effective','reviewer-count','server-count']) put(id,'');
+    for (const id of ['name','target','active','access-target','requirement','status','description','effective','reviewer-count','server-count']) put(id,'');
     el('layout').hidden = true;
     el('loading').hidden = false;
     el('enabled').checked = false;
@@ -222,7 +282,7 @@
     s.busy = on;
     el('layout').disabled = el('reload').disabled = on;
     el('close').disabled = on && !!s.original;
-    el('save').disabled = on || s.stale || !s.dirty;
+    el('save').disabled = on || s.stale || !s.dirty || !!validate(s,payload(s));
   }
 
   async function request(s,body) {
@@ -296,27 +356,36 @@
     if (validate(s,data)) return update();
     const original = s.original;
     const lines = [];
-    const changed = data.servers.filter((server,i) => !same(server,original.servers[i]));
+    const affected = [];
     if (original.enabled !== data.enabled) {
       lines.push(data.enabled ? ['Запись команд и вывода будет включена на всех серверах.'] :
         ['Запись команд и вывода SSH будет отключена на всех серверах. Прежние записи сохранятся.',true]);
     }
-    for (const server of changed) {
-      const strict = server.mode === 'controlled';
-      lines.push([server.target + ' · ' + (strict ? 'Строгий режим. Разрешены ' +
-        (server.allow.filter(name => !server.deny.includes(name)).join(', ') || 'только служебные действия') :
-        'Интерактивный режим с доступом к оболочке') +
-        (server.deny.length ? '. Запреты — '+server.deny.join(', ') : '') +
-        (server.alert.length ? '. Тревоги — '+server.alert.join(', ') : '')]);
+    for (const [i,server] of data.servers.entries()) {
+      const old = original.servers[i];
+      const rulesChanged = server.mode !== old.mode ||
+        ['allow','deny','alert'].some(key => !same([...server[key]].sort(),[...old[key]].sort()));
+      if (rulesChanged || original.enabled !== data.enabled) affected.push(s.servers[i]);
+      if (rulesChanged) {
+        const strict = server.mode === 'controlled';
+        lines.push([server.target + ' · ' + (strict ? 'Строгий режим. Разрешены ' +
+          (server.allow.filter(name => !server.deny.includes(name)).join(', ') || 'только служебные действия') :
+          'Интерактивный режим с доступом к оболочке') +
+          (server.deny.length ? '. Запреты — '+server.deny.join(', ') : '') +
+          (server.alert.length ? '. Тревоги — '+server.alert.join(', ') : '')]);
+      }
+      const changes = (a,b) => [
+        ...a.reviewers.filter(name => !b.reviewers.includes(name)),
+        ...a.groups.filter(id => !b.groups.includes(id)).map(id => 'AD · '+(s.groups.get(id) || id))
+      ];
+      const added = changes(server,old), removed = changes(old,server);
+      if (added.length) lines.push([server.target+' · Назначить для просмотра эфира и архива — '+added.join(', ')]);
+      if (removed.length) lines.push([server.target+' · Снять назначения — '+removed.join(', ')]);
     }
-    const added = data.reviewers.filter(name => !original.reviewers.includes(name));
-    const removed = original.reviewers.filter(name => !s.reviewers.has(name));
-    if (added.length) lines.push(['Получат доступ ко всем записям SSH, включая прежние сеансы — '+added.join(', ')]);
-    if (removed.length) lines.push(['Потеряют доступ к записям — '+removed.join(', ')]);
-    if (changed.length || original.enabled !== data.enabled) {
-      const affected = s.servers.filter((server,i) => original.enabled !== data.enabled || !same(data.servers[i],original.servers[i]));
+    if (affected.length) {
       const count = affected.reduce((sum,server) => sum + server.active,0);
-      lines.push(['Активные сеансы на затронутых серверах завершатся. При загрузке настроек их было '+count+'.',true]);
+      lines.push(['Активные сеансы завершатся на серверах с изменёнными правилами записи и команд ('+
+        affected.map(server => server.target).join(', ')+'). При загрузке настроек их было '+count+'.',true]);
     }
     ask('Применить изменения?',lines,'Применить',() => request(s,data));
   }
@@ -335,7 +404,11 @@
   open.addEventListener('accesslost',() => { if (root.open) close(); });
   el('enabled').onchange = update;
   el('server-search').oninput = filterServers;
-  el('reviewer-search').oninput = filterReviewers;
+  el('reviewer-search').oninput = el('assigned').onchange = filterReviewers;
+  el('find-groups').onclick = () => {
+    el('groups-title').focus({preventScroll:true});
+    el('groups-title').scrollIntoView({block:'start'});
+  };
   for (const mode of ['controlled','interactive']) el(mode).onchange = () => {
     const s = state;
     s.servers[s.index].mode = mode;

@@ -98,10 +98,11 @@ type Counts struct {
 }
 
 type Snapshot struct {
-	Groups   []Group           `json:"groups"`
-	Counts   map[string]Counts `json:"counts"`
-	Synced   time.Time         `json:"synced"`
-	policies map[string]map[string]Grant
+	Groups     []Group           `json:"groups"`
+	Counts     map[string]Counts `json:"counts"`
+	Synced     time.Time         `json:"synced"`
+	policies   map[string]map[string]Grant
+	membership *graph
 }
 
 type State struct {
@@ -241,6 +242,7 @@ func (m *Manager) State() State {
 	st.Snapshot.Groups = slices.Clone(st.Snapshot.Groups)
 	st.Snapshot.Counts = maps.Clone(st.Snapshot.Counts)
 	st.Snapshot.policies = nil
+	st.Snapshot.membership = nil
 	if m.stale(time.Now()) && st.Error == "" {
 		st.Error = "Срок действия сверки истёк. Доступ приостановлен"
 	}
@@ -293,7 +295,10 @@ func (m *Manager) evaluate(ctx context.Context, s Settings, desktops map[string]
 	if err != nil {
 		return Snapshot{}, err
 	}
-	result := Snapshot{Groups: []Group{}, Counts: make(map[string]Counts), policies: make(map[string]map[string]Grant), Synced: time.Now().UTC()}
+	result := Snapshot{
+		Groups: []Group{}, Counts: make(map[string]Counts), Synced: time.Now().UTC(),
+		policies: make(map[string]map[string]Grant), membership: g,
+	}
 	for id, name := range g.names {
 		if name == "" {
 			return Snapshot{}, badEntry

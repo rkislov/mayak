@@ -49,6 +49,10 @@
     });
     if (res.status === 401) signedOut();
     if (res.status === 403 || (!path && res.status === 404)) dispose();
+    if (res.status === 404 && s && s === selection) {
+      reset();
+      nextCheck = 0;
+    }
     if (!res.ok) throw new Error();
     if (!stop) return res.json();
   }
@@ -67,7 +71,8 @@
       const title = join([group === 'alerts' && (e.rule || 'Тревога'),e.user,target(e)]);
       const state = administrative(e) ? action(e) : running ? 'Активен' :
         group === 'sessions' && incomplete(e) ? 'Запись прервана' : 'Завершён';
-      const caption = join([state,clients[e.client],e.source,stamp(e)]);
+      const metadata = !administrative(e) && !summary.content[e.session];
+      const caption = join([state,metadata && 'Только события',clients[e.client],e.source,stamp(e)]);
       if (search && !join([title,caption,e.session,e.connection,e.message,e.rule,e.policy]).toLowerCase().includes(search)) continue;
       const button = entry(title || action(e),caption,e);
       button.dataset.active = String(running);
@@ -100,6 +105,13 @@
     try {
       const page = await request('?before='+encodeURIComponent(current.next),current);
       if (current !== summary) return;
+      if (page.access !== current.access) {
+        reset();
+        nextCheck = 0;
+        refresh();
+        return;
+      }
+      Object.assign(current.content,page.content);
       if (page.next && page.next === current.next) throw new Error();
       current.sessions = merge(current.sessions,page.sessions);
       current.next = page.next;
@@ -125,8 +137,11 @@
       settings.hidden = data.manage !== true;
       if (settings.hidden) settings.dispatchEvent(new Event('accesslost'));
       put('alerts',count || '');
-      put('mode',data.full ? 'Команды и записи терминала' : 'Только сведения о событиях');
-      if (summary && !!summary.full !== !!data.full) {
+      root.querySelector('[data-ssh-audit="reads"]').hidden = !data.canStop;
+      put('mode',data.full ? 'Записи назначенных серверов' : 'Только сведения о событиях');
+      // A partial revocation leaves full=true. Purge old pages, active
+      // terminal output and in-flight reads when the authorized set changes.
+      if (summary && summary.access !== data.access) {
         summary.controller.abort();
         summary = null;
         clear();
@@ -134,7 +149,8 @@
       const s = selection;
       const wasActive = s && active.has(s.id);
       active = new Set(data.active || []);
-      summary ??= {controller:new AbortController(),full:data.full,next:data.next};
+      summary ??= {controller:new AbortController(),access:data.access,content:{},next:data.next};
+      Object.assign(summary.content,data.content);
       summary.canStop = data.canStop !== false;
       if (!summary.canStop) confirm.close();
       if (!summary.paged && !summary.next) summary.next = data.next;
@@ -182,7 +198,7 @@
   }
   function select(e) {
     clear();
-    const s = selection = {id:e.session,meta:e,controller:new AbortController(),full:!!summary.full,
+    const s = selection = {id:e.session,meta:e,controller:new AbortController(),full:!!summary.content[e.session],
       events:[],markers:[],start:0,time:0,duration:0,drawn:-1,want:-1,selected:-1,
       jump:group === 'alerts' ? e.seq : null,live:group !== 'alerts' && active.has(e.session)};
     list();

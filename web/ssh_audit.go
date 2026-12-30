@@ -21,7 +21,7 @@ func sshAuditRoutes(mux *http.ServeMux, b *ad.Broker) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 	}
-	read := func(route string, fn func(http.ResponseWriter, *http.Request, string)) {
+	read := func(route string, fn func(http.ResponseWriter, *http.Request, webauth.Identity)) {
 		mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
 			id, ok := webauth.Current(r)
 			w.Header().Set("Cache-Control", "no-store")
@@ -30,25 +30,18 @@ func sshAuditRoutes(mux *http.ServeMux, b *ad.Broker) {
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
-			fn(w, r, id.Visitor.Principal)
+			fn(w, r, id)
 		})
 	}
-	read("GET /api/ssh-audit", func(w http.ResponseWriter, r *http.Request, admin string) {
-		summary, err := b.SSHAuditPage(admin, r.URL.Query().Get("before"))
+	read("GET /api/ssh-audit", func(w http.ResponseWriter, r *http.Request, id webauth.Identity) {
+		summary, err := b.SSHAuditPage(id.Visitor, id.Admin, r.URL.Query().Get("before"))
 		if err != nil {
 			failure(w, err)
 			return
 		}
-		id, _ := webauth.Current(r)
-		summary.Manage = id.Admin && b.Directory.CanManageSSH(admin)
-		summary.CanStop = id.Admin
-		if !id.Admin && !summary.Full {
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
 		json.NewEncoder(w).Encode(summary)
 	})
-	read("GET /api/ssh-audit/{session}", func(w http.ResponseWriter, r *http.Request, admin string) {
+	read("GET /api/ssh-audit/{session}", func(w http.ResponseWriter, r *http.Request, id webauth.Identity) {
 		var after int64
 		if raw := r.URL.Query().Get("after"); raw != "" {
 			var err error
@@ -57,14 +50,9 @@ func sshAuditRoutes(mux *http.ServeMux, b *ad.Broker) {
 				return
 			}
 		}
-		events, more, err := b.SSHAuditEvents(admin, r.PathValue("session"), after)
+		events, more, err := b.SSHAuditEvents(id.Visitor, id.Admin, r.PathValue("session"), after)
 		if err != nil {
 			failure(w, err)
-			return
-		}
-		id, _ := webauth.Current(r)
-		if !id.Admin && !b.Directory.SSHObserver(id.Visitor) {
-			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]any{"events": events, "more": more})

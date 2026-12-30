@@ -38,9 +38,9 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 		t.Fatal("incorrect initial SSH settings")
 	}
 	on := true
-	change := ad.SSHSettingsEdit{Revision: view.Revision, Enabled: &on, Reviewers: []string{"local:reader"}, Servers: []ad.SSHServerPolicy{
-		{Target: view.Servers[0].Target, Policy: sshgate.Policy{Mode: "interactive", Allow: []string{}, Deny: []string{}, Alert: []string{"sudo"}}},
-		{Target: view.Servers[1].Target, Policy: sshgate.Policy{Mode: "controlled", Allow: []string{"id", "uname"}, Deny: []string{"uname"}, Alert: []string{}}},
+	change := ad.SSHSettingsEdit{Revision: view.Revision, Enabled: &on, Servers: []ad.SSHServerPolicy{
+		{Target: view.Servers[0].Target, Reviewers: []string{"local:reader"}, Groups: []string{}, Policy: sshgate.Policy{Mode: "interactive", Allow: []string{}, Deny: []string{}, Alert: []string{"sudo"}}},
+		{Target: view.Servers[1].Target, Reviewers: []string{"local:reader"}, Groups: []string{}, Policy: sshgate.Policy{Mode: "controlled", Allow: []string{"id", "uname"}, Deny: []string{"uname"}, Alert: []string{}}},
 	}}
 	// Settings writes must use the authenticated HTTPS origin.
 	req, err := http.NewRequestWithContext(t.Context(), "PUT", srv.URL+settingsPath, strings.NewReader("{}"))
@@ -60,7 +60,8 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	request(admin, "PUT", settingsPath, map[string]any{"revision": view.Revision, "host_key": "ignored"}, 400, nil)
 	for _, name := range []string{"unknown", "local:missing", "reader"} {
 		bad := change
-		bad.Reviewers = []string{name}
+		bad.Servers = append([]ad.SSHServerPolicy{}, change.Servers...)
+		bad.Servers[0].Reviewers = []string{name}
 		request(admin, "PUT", settingsPath, bad, 422, nil)
 	}
 	request(admin, "PUT", settingsPath, change, 200, &view)
@@ -72,11 +73,16 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	// A live local login gains and loses only the read-only SSH permission.
 	var summary ad.SSHAuditSummary
 	request(reader, "GET", "/api/ssh-audit", nil, 200, &summary)
-	if !summary.Full || summary.Manage || summary.CanStop || len(summary.Sessions) != 1 || summary.Sessions[0].Kind != "policy" {
-		t.Fatal("incorrect observer rights or missing policy history")
+	if !summary.Full || summary.Manage || summary.CanStop || len(summary.Sessions) != 0 {
+		t.Fatal("incorrect observer rights or leaked administrative history")
 	}
-	history := "/api/ssh-audit/" + summary.Sessions[0].Session
-	request(reader, "GET", history, nil, 200, nil)
+	var management ad.SSHAuditSummary
+	request(admin, "GET", "/api/ssh-audit", nil, 200, &management)
+	if len(management.Sessions) != 1 || management.Sessions[0].Kind != "policy" {
+		t.Fatal("missing policy history")
+	}
+	history := "/api/ssh-audit/" + management.Sessions[0].Session
+	request(reader, "GET", history, nil, 404, nil)
 	request(reader, "POST", history+"/stop", struct{}{}, 403, nil)
 	for _, path := range []string{settingsPath, "/ssh-settings.js", "/api/users", "/api/connections", "/api/db-audit", "/db-audit.js"} {
 		request(reader, "GET", path, nil, 403, nil)
@@ -101,7 +107,10 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	if summary.Full || !summary.Manage || !summary.CanStop {
 		t.Fatal("management rights granted terminal contents")
 	}
-	change.Revision, change.Reviewers = view.Revision, []string{"local:admin"}
+	change.Revision = view.Revision
+	for i := range change.Servers {
+		change.Servers[i].Reviewers = []string{"local:admin"}
+	}
 	request(admin, "PUT", settingsPath, change, 200, &view)
 	request(reader, "GET", "/api/ssh-audit", nil, 403, nil)
 	request(reader, "GET", history, nil, 403, nil)

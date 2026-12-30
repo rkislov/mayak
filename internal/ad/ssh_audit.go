@@ -71,18 +71,70 @@ func (p *Publisher) sshPolicy(d destination) sshgate.Policy {
 	return sshgate.Policy{}
 }
 
-func (m *Manager) sshReviewer(admin string) bool {
-	if cfg := m.sshSettings.Load(); cfg != nil {
-		if !slices.Contains(cfg.Reviewers, admin) {
-			return false
-		}
-		if strings.HasPrefix(admin, "local:") {
-			return m.boundReviewer(admin, cfg.LocalIDs[admin])
-		}
-		return true
+// Matching an administrator's name only grants contents when explicitly
+// configured. Group membership never gives administrative privileges.
+type sshReviewRights map[string]bool
+
+func (m *Manager) sshRights(v Visitor, admin bool) sshReviewRights {
+	rights := sshReviewRights{}
+	if m == nil || m.cat.Publisher == nil || v.Principal == "" {
+		return rights
 	}
-	c := m.cat.Publisher.SSHAudit
-	return c != nil && slices.Contains(c.Reviewers, admin)
+	pub := m.cat.Publisher
+	cfg := m.sshSettings.Load()
+	if cfg == nil {
+		if admin && pub.SSHAudit != nil && slices.Contains(pub.SSHAudit.Reviewers, v.Principal) {
+			for _, d := range pub.Destinations {
+				if d.Protocol == "ssh" {
+					rights[dbaudit.SSHScopeID(d.Target)] = true
+				}
+			}
+		}
+		return rights
+	}
+	named := admin && !strings.HasPrefix(v.Principal, "local:")
+	var groups map[string]bool
+	if v.Local {
+		named = cfg.LocalIDs[v.Principal] == v.ObjectID && m.boundReviewer(v.Principal, v.ObjectID)
+		if !named {
+			return rights
+		}
+	} else {
+		groups = m.sshAuditGroups(v)
+		if !named && len(groups) == 0 {
+			return rights
+		}
+	}
+	known := map[string]bool{}
+	for _, d := range pub.Destinations {
+		if d.Protocol == "ssh" {
+			known[d.Target] = true
+		}
+	}
+	for _, s := range cfg.Servers {
+		if !known[s.Target] {
+			continue
+		}
+		if named && slices.Contains(s.Reviewers, v.Principal) || slices.ContainsFunc(s.Groups, func(id string) bool { return groups[id] }) {
+			rights[dbaudit.SSHScopeID(s.Target)] = true
+		}
+	}
+	return rights
+}
+
+// The portal only needs to know whether the visitor can open the section.
+// Recompute the narrower set independently for each page and tail read.
+func (m *Manager) SSHObserver(v Visitor) bool {
+	return len(m.sshRights(v, false)) > 0
+}
+
+func (rights sshReviewRights) version() string {
+	keys := make([]string, 0, len(rights))
+	for key := range rights {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	return cardID("ssh-review/" + strings.Join(keys, "/"))
 }
 
 var ErrSSHAudit = errors.New("запись сеанса SSH недоступна")
@@ -120,7 +172,7 @@ func (b *Broker) sshTarget(s *sshSession, p publication, d destination, cols, ro
 		base: dbaudit.Event{Session: auditID(), Connection: s.id, User: s.visitor.Principal,
 			Database: p.Name, Role: p.User, Protocol: "ssh", Client: client, Source: src,
 			Policy: policy.Mode + "-" + binding.version[:12]}}
-	open := dbaudit.Event{Kind: "open", Status: "connecting"}
+	open := dbaudit.Event{Kind: "open", Status: "connecting", SSHScope: dbaudit.SSHScopeID(d.Target)}
 	if s.rec.full {
 		open.Data, _ = json.Marshal(map[string]any{"cols": cols, "rows": rows, "mode": policy.Mode, "target": p.Target, "auth": p.Auth})
 	}
@@ -250,6 +302,8 @@ func (b *Broker) finishSSH(s *sshSession, err error) {
 }
 
 type SSHAuditSummary struct {
+	Access   string          `json:"access"`
+	Content  map[string]bool `json:"content"`
 	Manage   bool            `json:"manage"`
 	CanStop  bool            `json:"canStop"`
 	Next     string          `json:"next,omitempty"`
@@ -259,50 +313,91 @@ type SSHAuditSummary struct {
 	Full     bool            `json:"full"`
 }
 
-func (b *Broker) SSHAuditSummary(admin string) (SSHAuditSummary, error) {
-	return b.SSHAuditPage(admin, "")
-}
-
-func (b *Broker) SSHAuditPage(admin, before string) (SSHAuditSummary, error) {
+func (b *Broker) SSHAuditPage(v Visitor, admin bool, before string) (SSHAuditSummary, error) {
 	m := b.Directory
-	out := SSHAuditSummary{Active: []string{}}
-	if m == nil || m.sshAudit == nil || admin == "" {
+	out := SSHAuditSummary{Active: []string{}, Alerts: []dbaudit.Event{}, Content: map[string]bool{}}
+	if m == nil || m.sshAudit == nil || v.Principal == "" {
 		return out, ErrHidden
 	}
-	out.Full = m.sshReviewer(admin)
+	rights := m.sshRights(v, admin)
+	if !admin && len(rights) == 0 {
+		return out, ErrHidden
+	}
+	out.Full = len(rights) > 0
+	out.Access = rights.version()
+	out.CanStop = admin
+	out.Manage = admin && m.CanManageSSH(v.Principal)
+	allowed := func(scope string) bool { return admin || rights[scope] }
+	// The separate administrator logs can reference many different
+	// servers in a single stream. They never have a terminal scope.
+	mark := func(e *dbaudit.Event) {
+		if rights[e.SSHScope] {
+			out.Content[e.Session] = true
+		}
+		e.SSHScope = ""
+	}
 	var err error
-	if out.Sessions, out.Next, err = m.sshAudit.SessionPage(before); err != nil || before != "" {
-		return out, err
+	out.Sessions, out.Next, err = m.sshAudit.SessionPageFor(before, allowed)
+	if err != nil {
+		return SSHAuditSummary{}, err
 	}
-	if out.Alerts, err = m.sshAudit.List(true); err != nil {
-		return out, err
+	for i := range out.Sessions {
+		mark(&out.Sessions[i])
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for id, s := range b.sshActive {
-		if s.ctx.Err() == nil {
+	if before == "" {
+		var alerts []dbaudit.Event
+		if admin {
+			alerts, err = m.sshAudit.List(true)
+		} else {
+			alerts, err = m.sshAudit.SSHAlertsFor(rights)
+		}
+		if err != nil {
+			return SSHAuditSummary{}, err
+		}
+		for _, e := range alerts {
+			if allowed(e.SSHScope) {
+				mark(&e)
+				out.Alerts = append(out.Alerts, e)
+			}
+		}
+		b.mu.Lock()
+		for id, s := range b.sshActive {
+			if s.ctx.Err() != nil {
+				continue
+			}
+			scope := dbaudit.SSHScopeID(s.target)
+			if !allowed(scope) {
+				continue
+			}
 			out.Active = append(out.Active, id)
-			// A quiet terminal must stay discoverable even when the list
-			// of recent sessions has already rolled past its last frame.
+			// A quiet terminal must stay discoverable even when the head
+			// has rolled past its last frame.
 			if !slices.ContainsFunc(out.Sessions, func(e dbaudit.Event) bool { return e.Session == id }) {
 				e := s.rec.base
-				e.Kind, e.Status, e.At = "open", "active", s.rec.start.UTC()
+				e.Kind, e.Status, e.At, e.SSHScope = "open", "active", s.rec.start.UTC(), scope
+				mark(&e)
 				out.Sessions = append(out.Sessions, e)
 			}
 		}
+		b.mu.Unlock()
+	}
+	if m.sshRights(v, admin).version() != out.Access {
+		return SSHAuditSummary{}, ErrHidden
 	}
 	return out, nil
 }
 
-func (b *Broker) SSHAuditEvents(admin, id string, after int64) ([]dbaudit.Event, bool, error) {
+func (b *Broker) SSHAuditEvents(v Visitor, admin bool, id string, after int64) ([]dbaudit.Event, bool, error) {
 	m := b.Directory
-	if m == nil || m.sshAudit == nil || admin == "" || after < 0 {
-		return nil, false, ErrHidden
-	}
-	if len(id) != 32 || strings.ToLower(id) != id {
+	if m == nil || m.sshAudit == nil || v.Principal == "" || after < 0 || len(id) != 32 || strings.ToLower(id) != id {
 		return nil, false, ErrHidden
 	}
 	if _, err := hex.DecodeString(id); err != nil {
+		return nil, false, ErrHidden
+	}
+	scope := m.sshAudit.SSHScope(id)
+	full := m.sshRights(v, admin)[scope]
+	if !admin && !full {
 		return nil, false, ErrHidden
 	}
 	events, more, err := m.sshAudit.ReadPage(id, after)
@@ -312,20 +407,24 @@ func (b *Broker) SSHAuditEvents(admin, id string, after int64) ([]dbaudit.Event,
 	if err != nil {
 		return nil, false, err
 	}
-	if !m.sshReviewer(admin) {
-		for i := range events {
+	for i := range events {
+		events[i].SSHScope = ""
+		if !full {
 			events[i].Data = nil
 		}
 	}
 	// Record every nonempty inspection, including live tail reads. The
 	// inspection stream cannot recursively trigger another inspection.
 	if len(events) > 0 && events[0].Kind != "read" {
-		inspection := cardID("ssh-reads/" + time.Now().UTC().Format("2006-01-02") + "/" + admin)
-		err = m.sshAudit.Append(dbaudit.Event{Session: inspection, User: admin, Client: "web", Protocol: "ssh",
+		inspection := cardID("ssh-reads/" + time.Now().UTC().Format("2006-01-02") + "/" + v.Principal)
+		err = m.sshAudit.Append(dbaudit.Event{Session: inspection, User: v.Principal, Client: "web", Protocol: "ssh",
 			Kind: "read", Status: "ok", Connection: id, Message: "Просмотр сеанса " + id})
 		if err != nil {
 			return nil, false, ErrSSHAudit
 		}
+	}
+	if full && !m.sshRights(v, admin)[scope] {
+		return nil, false, ErrHidden
 	}
 	return events, more, nil
 }

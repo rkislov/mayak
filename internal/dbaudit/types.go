@@ -24,6 +24,7 @@ type Event struct {
 	User       string          `json:"user"`
 	Client     string          `json:"client"`
 	Source     string          `json:"source,omitempty"`
+	SSHScope   string          `json:"ssh_scope,omitempty"` // Set once at SSH open, never exported to CEF.
 	Policy     string          `json:"policy,omitempty"`
 	Protocol   string          `json:"protocol"`
 	Database   string          `json:"database"`

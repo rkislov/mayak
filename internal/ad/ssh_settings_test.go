@@ -10,6 +10,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/rkislov/mayak/internal/dbaudit"
 	"github.com/rkislov/mayak/internal/localuser"
 	"github.com/rkislov/mayak/internal/sshgate"
 )
@@ -18,6 +19,10 @@ const (
 	settingsManager = "manager@LAB.EXAMPLE"
 	settingsViewer  = "auditor@LAB.EXAMPLE"
 )
+
+func adminReviews(m *Manager, name string) bool {
+	return len(m.sshRights(Visitor{Principal: name}, true)) > 0
+}
 
 func sshSettingsFixture(t *testing.T) (*Broker, Spec) {
 	t.Helper()
@@ -41,9 +46,9 @@ func sshSettingsView(t *testing.T, b *Broker) SSHSettingsView {
 
 func sshSettingsChange(v SSHSettingsView, reviewers ...string) SSHSettingsEdit {
 	enabled := true
-	e := SSHSettingsEdit{Revision: v.Revision, Enabled: &enabled, Reviewers: reviewers}
+	e := SSHSettingsEdit{Revision: v.Revision, Enabled: &enabled}
 	for _, server := range v.Servers {
-		e.Servers = append(e.Servers, SSHServerPolicy{Target: server.Target, Policy: sshgate.Policy{
+		e.Servers = append(e.Servers, SSHServerPolicy{Target: server.Target, Reviewers: slices.Clone(reviewers), Groups: []string{}, Policy: sshgate.Policy{
 			Mode: "interactive", Allow: []string{}, Deny: []string{}, Alert: []string{},
 		}})
 	}
@@ -82,8 +87,8 @@ func TestSSHSettingsEncryptedPersistence(t *testing.T) {
 	}
 	edit := sshSettingsChange(original, settingsViewer)
 	saved, err := b.SaveSSHConfiguration(t.Context(), settingsManager, edit)
-	if err != nil || saved.Revision == original.Revision || !saved.Enabled || !m.sshReviewer(settingsViewer) ||
-		m.sshReviewer(settingsManager) {
+	if err != nil || saved.Revision == original.Revision || !saved.Enabled || !adminReviews(m, settingsViewer) ||
+		adminReviews(m, settingsManager) {
 		t.Fatal("reviewer selection was not applied", err)
 	}
 	sealed := sshSettingsFile(t, m).SSHSettings
@@ -91,14 +96,14 @@ func TestSSHSettingsEncryptedPersistence(t *testing.T) {
 	// the policy used by later admissions.
 	edit.Servers[0].Allow[0] = "date"
 	saved.Servers[0].Allow[1] = "uname"
-	saved.Reviewers[0] = settingsManager
+	saved.Servers[0].Reviewers[0] = settingsManager
 	check := func(m *Manager) {
 		t.Helper()
 		on, first := m.sshAccess(m.cat.Publisher.Destinations[0])
 		other, second := m.sshAccess(m.cat.Publisher.Destinations[1])
 		if !on || !other || first.Mode != "controlled" || !slices.Equal(first.Allow, []string{"id", "uptime"}) ||
 			!slices.Equal(first.Alert, []string{"uptime"}) || second.Mode != "interactive" ||
-			!m.sshReviewer(settingsViewer) || m.sshReviewer(settingsManager) {
+			!adminReviews(m, settingsViewer) || adminReviews(m, settingsManager) {
 			t.Fatal("incorrect SSH rules or reviewers")
 		}
 		if !bytes.Equal(sshSettingsFile(t, m).SSHSettings, sealed) {
@@ -170,7 +175,7 @@ func TestSSHSettingsObserverBinding(t *testing.T) {
 	old := add()
 	edit := sshSettingsChange(sshSettingsView(t, b), observer)
 	saved, err := b.SaveSSHConfiguration(t.Context(), settingsManager, edit)
-	if err != nil || !m.SSHObserver(old) || !m.sshReviewer(observer) ||
+	if err != nil || !m.SSHObserver(old) || len(m.sshRights(old, true)) == 0 ||
 		m.SSHObserver(Visitor{Principal: observer, ObjectID: old.ObjectID}) ||
 		m.SSHObserver(Visitor{Local: true, Principal: "local:admin", ObjectID: old.ObjectID}) {
 		t.Fatal("observer identity was not checked", err)
@@ -184,7 +189,7 @@ func TestSSHSettingsObserverBinding(t *testing.T) {
 	m = reloaded
 	b = &Broker{Directory: m, DomainAdmins: b.DomainAdmins}
 	t.Cleanup(b.Close)
-	if !m.SSHObserver(old) || !m.sshReviewer(observer) {
+	if !m.SSHObserver(old) || len(m.sshRights(old, true)) == 0 {
 		t.Fatal("bound identity lost after restart")
 	}
 	if err := users.Edit(localuser.Edit{Revision: users.List().Revision, ID: old.ObjectID, Remove: true}); err != nil {
@@ -192,8 +197,8 @@ func TestSSHSettingsObserverBinding(t *testing.T) {
 	}
 	fresh := add()
 	current := sshSettingsView(t, b)
-	if old.ObjectID == fresh.ObjectID || m.SSHObserver(old) || m.SSHObserver(fresh) || m.sshReviewer(observer) ||
-		slices.Contains(current.Reviewers, observer) {
+	if old.ObjectID == fresh.ObjectID || m.SSHObserver(old) || m.SSHObserver(fresh) || len(m.sshRights(old, true)) > 0 ||
+		slices.Contains(current.Servers[0].Reviewers, observer) {
 		t.Fatal("recreated username inherited access to SSH recordings")
 	}
 	if _, err := b.SaveSSHConfiguration(t.Context(), settingsManager, sshSettingsChange(saved, observer)); !errors.Is(err, ErrConflict) {
@@ -204,7 +209,7 @@ func TestSSHSettingsObserverBinding(t *testing.T) {
 		t.Fatal("explicit assignment did not bind the new identity", err)
 	}
 	if _, err := b.SaveSSHConfiguration(t.Context(), settingsManager, sshSettingsChange(granted, settingsViewer)); err != nil ||
-		m.SSHObserver(fresh) || m.sshReviewer(observer) || !m.sshReviewer(settingsViewer) {
+		m.SSHObserver(fresh) || len(m.sshRights(old, true)) > 0 || !adminReviews(m, settingsViewer) {
 		t.Fatal("observer revocation did not take effect", err)
 	}
 }
@@ -226,9 +231,9 @@ func TestSSHSettingsValidation(t *testing.T) {
 	for name, modify := range map[string]func(*SSHSettingsEdit){
 		"missing flag":       func(e *SSHSettingsEdit) { e.Enabled = nil },
 		"mandatory":          func(e *SSHSettingsEdit) { *e.Enabled = false; e.Servers[0].Policy = e.Servers[1].Policy },
-		"empty reviewers":    func(e *SSHSettingsEdit) { e.Reviewers = []string{} },
-		"unknown reviewer":   func(e *SSHSettingsEdit) { e.Reviewers[0] = "local:unknown" },
-		"duplicate reviewer": func(e *SSHSettingsEdit) { e.Reviewers = append(e.Reviewers, settingsViewer) },
+		"empty reviewers":    func(e *SSHSettingsEdit) { e.Servers[0].Reviewers = []string{} },
+		"unknown reviewer":   func(e *SSHSettingsEdit) { e.Servers[0].Reviewers[0] = "local:unknown" },
+		"duplicate reviewer": func(e *SSHSettingsEdit) { e.Servers[0].Reviewers = append(e.Servers[0].Reviewers, settingsViewer) },
 		"missing server":     func(e *SSHSettingsEdit) { e.Servers = e.Servers[:1] },
 		"duplicate server":   func(e *SSHSettingsEdit) { e.Servers[0].Target = e.Servers[1].Target },
 		"substituted host":   func(e *SSHSettingsEdit) { e.Servers[0].Target = "outside.lab.example:22" },
@@ -278,7 +283,7 @@ func TestSSHSettingsAtomicUpdateAndJournal(t *testing.T) {
 	check := func() {
 		t.Helper()
 		view := sshSettingsView(t, b)
-		if view.Revision != saved.Revision || m.sshReviewer(settingsManager) || !m.sshReviewer(settingsViewer) ||
+		if view.Revision != saved.Revision || adminReviews(m, settingsManager) || !adminReviews(m, settingsViewer) ||
 			!bytes.Equal(sshSettingsFile(t, m).SSHSettings, before) {
 			t.Fatal("failed save changed the live or persistent snapshot")
 		}
@@ -313,4 +318,73 @@ func TestSSHSettingsAtomicUpdateAndJournal(t *testing.T) {
 		t.Fatal("configuration saved without a working journal", err)
 	}
 	check()
+}
+
+func TestSSHSettingsUpgradeScope(t *testing.T) {
+	b, _ := sshSettingsFixture(t)
+	m := b.Directory
+	base := sshSettingsView(t, b)
+	first, second := base.Servers[0].Target, base.Servers[1].Target
+	// This is the pre-upgrade encrypted schema, with no server-level
+	// reviewers. Only the first server existed when this snapshot was saved.
+	plain, err := json.Marshal(map[string]any{
+		"Revision": "legacy", "Enabled": true, "Reviewers": []string{settingsViewer},
+		"Servers": []map[string]any{{"target": first, "mode": "interactive"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.restoreSSHSettings(m.box.Seal(nil, nil, plain, []byte(settingsDomain))); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := sshSettingsView(t, b)
+	v := Visitor{Principal: settingsViewer}
+	if !slices.Equal(upgraded.Servers[0].Reviewers, []string{settingsViewer}) || len(upgraded.Servers[1].Reviewers) != 0 ||
+		!m.sshRights(v, true)[dbaudit.SSHScopeID(first)] || m.sshRights(v, true)[dbaudit.SSHScopeID(second)] || m.SSHObserver(v) {
+		t.Fatal("legacy upgrade lost the existing reviewer or granted a new target or non-administrator")
+	}
+	change := sshSettingsChange(upgraded, settingsManager)
+	change.Servers[1].Reviewers = []string{settingsViewer}
+	view, err := b.SaveSSHConfiguration(t.Context(), settingsManager, change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate recordings taken by the previous version, including a
+	// metadata-only connection with no reliable server identifier.
+	for _, host := range []string{first, second, ""} {
+		var data json.RawMessage
+		if host != "" {
+			data, _ = json.Marshal(map[string]string{"target": host})
+		}
+		if err := m.sshAudit.Append(dbaudit.Event{Session: cardID(host), Kind: "open", Data: data}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.sshAudit.Append(dbaudit.Event{Session: cardID(host), Kind: "output", Data: json.RawMessage(`{"bytes":"YQ=="}`)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view.Servers[0].Reviewers[0] = settingsViewer
+	change.Servers[0].Reviewers[0] = settingsViewer
+	check := func(b *Broker) {
+		t.Helper()
+		summary, err := b.SSHAuditPage(v, true, "")
+		if err != nil || !summary.CanStop || len(summary.Content) != 1 || !summary.Content[cardID(second)] {
+			t.Fatal("administrator content not scoped", err)
+		}
+		for _, host := range []string{first, second, ""} {
+			events, _, err := b.SSHAuditEvents(v, true, cardID(host), 1)
+			if err != nil || len(events) != 1 || (events[0].Data != nil) != (host == second) || events[0].SSHScope != "" {
+				t.Fatal("wrong content access in archived tail", host, err)
+			}
+		}
+	}
+	check(b)
+	b.Close()
+	restored, err := newManager(m.cat, realm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened := &Broker{Directory: restored, DomainAdmins: b.DomainAdmins}
+	t.Cleanup(reopened.Close)
+	check(reopened)
 }
