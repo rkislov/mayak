@@ -20,6 +20,8 @@ import (
 )
 
 const (
+	dbDomain        = "db-audit"
+	sshDomain       = "ssh-audit"
 	suffix          = ".journal"
 	maxSessions     = 10000
 	maxSessionBytes = 512 << 20
@@ -33,10 +35,11 @@ const (
 
 var (
 	sessionID  = regexp.MustCompile(`^[a-f0-9]{32}$`)
-	ErrCorrupt = errors.New("повреждён журнал сеанса БД")
-	ErrLimit   = errors.New("достигнут предел размера журнала БД")
-	errInvalid = errors.New("некорректная запись журнала БД")
-	errClosed  = errors.New("журнал БД закрыт")
+	ErrCorrupt = errors.New("повреждён журнал сеанса")
+	ErrLimit   = errors.New("достигнут предел размера журнала")
+	ErrCursor  = errors.New("неверный указатель страницы аудита")
+	errInvalid = errors.New("некорректная запись журнала")
+	errClosed  = errors.New("журнал закрыт")
 )
 
 // Each encrypted record authenticates its session, position and predecessor.
@@ -57,6 +60,7 @@ type journal struct {
 type Store struct {
 	mu       sync.Mutex
 	dir      string
+	domain   string
 	box      cipher.AEAD
 	sessions map[string]*journal
 	alerts   []Event
@@ -66,34 +70,44 @@ type Store struct {
 }
 
 func Open(stateDir string, box cipher.AEAD, config Config) (*Store, error) {
+	return openStore(stateDir, box, config, dbDomain)
+}
+
+// OpenSSH uses a separate directory, index and authenticated domain even
+// when the database and SSH journals share a key and session identifiers.
+func OpenSSH(stateDir string, box cipher.AEAD, config Config) (*Store, error) {
+	return openStore(stateDir, box, config, sshDomain)
+}
+
+func openStore(stateDir string, box cipher.AEAD, config Config, domain string) (*Store, error) {
 	if !filepath.IsAbs(stateDir) || box == nil || box.NonceSize() != 0 || box.Overhead() < 16 {
-		return nil, errors.New("нужны каталог состояния и ключ журнала БД с автоматическим nonce")
+		return nil, errors.New("нужны каталог состояния и ключ журнала с автоматическим nonce")
 	}
-	dir := filepath.Join(stateDir, "db-audit")
+	dir := filepath.Join(stateDir, domain)
 	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, errors.New("не удалось создать каталог журнала БД")
+		return nil, errors.New("не удалось создать каталог журнала")
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("каталог журнала БД должен быть доступен только владельцу")
+		return nil, errors.New("каталог журнала должен быть доступен только владельцу")
 	}
 	d, err := os.Open(dir)
 	if err != nil {
-		return nil, errors.New("не удалось открыть каталог журнала БД")
+		return nil, errors.New("не удалось открыть каталог журнала")
 	}
 	defer d.Close()
 	files, err := d.ReadDir(maxSessions + 1)
 	if err != nil && err != io.EOF {
-		return nil, errors.New("не удалось прочитать каталог журнала БД")
+		return nil, errors.New("не удалось прочитать каталог журнала")
 	}
 	if len(files) > maxSessions {
 		return nil, ErrLimit
 	}
-	s := &Store{dir: dir, box: box, sessions: make(map[string]*journal)}
+	s := &Store{dir: dir, domain: domain, box: box, sessions: make(map[string]*journal)}
 	for _, file := range files {
 		id, found := strings.CutSuffix(file.Name(), suffix)
 		if !found || !sessionID.MatchString(id) {
-			return nil, errors.New("посторонний файл в каталоге журнала БД")
+			return nil, errors.New("посторонний файл в каталоге журнала")
 		}
 		j := new(journal)
 		s.sessions[id] = j
@@ -122,8 +136,8 @@ func (s *Store) Close() {
 	}
 }
 
-func aad(id, kind string, index int, prev record) []byte {
-	prefix := "mayak:db-audit:v1:" + id + suffix + ":" + kind + ":" + strconv.Itoa(index) + ":" + strconv.FormatInt(prev.end, 10) + ":"
+func (s *Store) aad(id, kind string, index int, prev record) []byte {
+	prefix := "mayak:" + s.domain + ":v1:" + id + suffix + ":" + kind + ":" + strconv.Itoa(index) + ":" + strconv.FormatInt(prev.end, 10) + ":"
 	return append([]byte(prefix), prev.hash[:]...)
 }
 
@@ -165,7 +179,7 @@ func (s *Store) validEnd(f *os.File, id string, j *journal) bool {
 	if _, err := f.ReadAt(tail, prev.end); err != nil {
 		return false
 	}
-	_, err := s.box.Open(nil, nil, tail, aad(id, "end", i, prev))
+	_, err := s.box.Open(nil, nil, tail, s.aad(id, "end", i, prev))
 	return err == nil
 }
 
@@ -184,7 +198,7 @@ func (s *Store) decode(f *os.File, id string, i int, prev record) (record, Event
 		return record{}, e, ErrCorrupt
 	}
 	r := record{prev.end + 4 + int64(n), sha256.Sum256(sealed)}
-	plain, err := s.box.Open(sealed[:0], nil, sealed, aad(id, "event", i, prev))
+	plain, err := s.box.Open(sealed[:0], nil, sealed, s.aad(id, "event", i, prev))
 	defer clear(plain)
 	if err != nil || json.Unmarshal(plain, &e) != nil || e.Seq != int64(i+1) || e.Session != id || e.At.IsZero() {
 		return record{}, Event{}, ErrCorrupt
@@ -234,8 +248,11 @@ func (s *Store) corrupt(id string, j *journal) error {
 	if !j.bad {
 		j.bad = true
 		j.last = Event{Session: id, At: time.Now().UTC(), Kind: "stop", Status: "error", Alert: true, Rule: "journal-corrupt"}
+		if s.domain == sshDomain {
+			j.last.Protocol, j.last.Kind = "ssh", "incident"
+		}
 		s.alerts = recent(s.alerts, j.last)
-		log.Print("Повреждён журнал сеанса БД. Чтение и запись этого сеанса остановлены")
+		log.Printf("Повреждён журнал сеанса %s. Чтение и запись этого сеанса остановлены", s.domain)
 	}
 	return ErrCorrupt
 }
@@ -257,8 +274,14 @@ func recent(events []Event, e Event) []Event {
 }
 
 func (s *Store) Append(e Event) error {
+	if s.domain == sshDomain && e.Protocol == "" {
+		e.Protocol = "ssh"
+	}
+	if (s.domain == sshDomain) != (e.Protocol == "ssh") {
+		return errInvalid
+	}
 	if !sessionID.MatchString(e.Session) || len(e.Data) > maxData ||
-		len(e.User)+len(e.Client)+len(e.Connection)+len(e.Protocol)+len(e.Database)+len(e.Role)+len(e.Rule)+len(e.Kind)+len(e.Status) > 4096 ||
+		len(e.User)+len(e.Client)+len(e.Source)+len(e.Policy)+len(e.Connection)+len(e.Protocol)+len(e.Database)+len(e.Role)+len(e.Rule)+len(e.Kind)+len(e.Status) > 4096 ||
 		len(e.SQL)+len(e.Message) > 512<<10 {
 		return errInvalid
 	}
@@ -270,16 +293,13 @@ func (s *Store) Append(e Event) error {
 	j := s.sessions[e.Session]
 	fresh := j == nil
 	if fresh {
-		if len(s.sessions) >= maxSessions {
-			return ErrLimit
-		}
 		j = new(journal)
 	}
 	i := len(j.records)
-	if i >= maxEvents || s.count >= maxIndex {
-		return ErrLimit
-	}
 	e.Seq, e.At = int64(i+1), time.Now().UTC()
+	if fresh && len(s.sessions) >= maxSessions || i >= maxEvents || s.count >= maxIndex {
+		return s.limit(e)
+	}
 	var plain bytes.Buffer
 	enc := json.NewEncoder(&plain)
 	enc.SetEscapeHTML(false)
@@ -291,25 +311,33 @@ func (s *Store) Append(e Event) error {
 	n := plain.Len() + s.box.Overhead()
 	end := prev.end + 4 + int64(n)
 	if n > maxRecord || end+int64(s.box.Overhead()) > maxSessionBytes {
-		return ErrLimit
+		return s.limit(e)
 	}
 	frame := make([]byte, 4, 4+n+s.box.Overhead())
 	binary.BigEndian.PutUint32(frame, uint32(n))
-	frame = s.box.Seal(frame, nil, plain.Bytes(), aad(e.Session, "event", i, prev))
+	frame = s.box.Seal(frame, nil, plain.Bytes(), s.aad(e.Session, "event", i, prev))
 	r := record{end, sha256.Sum256(frame[4:])}
-	frame = s.box.Seal(frame, nil, nil, aad(e.Session, "end", i+1, r))
+	frame = s.box.Seal(frame, nil, nil, s.aad(e.Session, "end", i+1, r))
 
 	var f *os.File
 	var err error
 	if fresh {
 		f, err = os.OpenFile(filepath.Join(s.dir, e.Session+suffix), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 		if err != nil {
-			return errors.New("не удалось создать журнал сеанса БД")
+			if s.domain == sshDomain {
+				s.writeIncident(e, "journal-write")
+			}
+			return errors.New("не удалось создать журнал сеанса")
 		}
 		s.sessions[e.Session] = j
 	} else {
 		f, err = s.file(e.Session, j, os.O_RDWR)
 		if err != nil {
+			if s.domain == sshDomain && !j.bad {
+				j.bad = true
+				j.last = s.writeIncident(e, "journal-corrupt")
+				return ErrCorrupt
+			}
 			return s.corrupt(e.Session, j)
 		}
 	}
@@ -330,6 +358,11 @@ func (s *Store) Append(e Event) error {
 		}
 	}
 	if err != nil {
+		if s.domain == sshDomain {
+			j.bad = true
+			j.last = s.writeIncident(e, "journal-write")
+			return ErrCorrupt
+		}
 		return s.corrupt(e.Session, j)
 	}
 	j.records = append(j.records, r)
@@ -338,10 +371,30 @@ func (s *Store) Append(e Event) error {
 	if e.Alert {
 		s.alerts = recent(s.alerts, j.last)
 	}
-	if s.export != nil && e.Kind != "ui" {
+	if s.export != nil {
 		s.export.enqueue(j.last)
 	}
 	return nil
+}
+
+func (s *Store) limit(e Event) error {
+	if s.domain == sshDomain {
+		s.writeIncident(e, "journal-limit")
+	}
+	return ErrLimit
+}
+
+// Reporting a failed write must never try to append to the failing journal.
+// The alert exists only in memory and, if enabled, in the CEF queue.
+func (s *Store) writeIncident(e Event, rule string) Event {
+	e = summary(e)
+	e.Kind, e.Status, e.Rule, e.Alert = "incident", "error", rule, true
+	s.alerts = recent(s.alerts, e)
+	if s.export != nil {
+		s.export.enqueue(e)
+	}
+	log.Print("Не удалось записать событие журнала SSH")
+	return e
 }
 
 func (s *Store) List(onlyAlerts bool) ([]Event, error) {
@@ -360,30 +413,82 @@ func (s *Store) List(onlyAlerts bool) ([]Event, error) {
 	return out, nil
 }
 
-// Read returns events strictly after the cursor. A single oversized event is
-// returned alone so every valid record is reachable without splitting JSON.
-func (s *Store) Read(session string, after int64) ([]Event, error) {
-	if !sessionID.MatchString(session) || after < 0 {
-		return nil, errInvalid
+// SessionPage uses a stable order even if several files have exactly the
+// same timestamp. A cursor remains usable after its session gets new events.
+func (s *Store) SessionPage(before string) ([]Event, string, error) {
+	var cursor Event
+	if before != "" {
+		stamp, id, ok := strings.Cut(before, "/")
+		if !ok || !sessionID.MatchString(id) {
+			return nil, "", ErrCursor
+		}
+		at, err := time.Parse(time.RFC3339Nano, stamp)
+		if err != nil {
+			return nil, "", ErrCursor
+		}
+		cursor.Session, cursor.At = id, at
+	}
+	order := func(a, b *Event) int {
+		if c := b.At.Compare(a.At); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Session, b.Session)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return nil, errClosed
+		return nil, "", errClosed
+	}
+	entries := make([]*Event, 0, len(s.sessions))
+	for _, j := range s.sessions {
+		if before == "" || order(&j.last, &cursor) > 0 {
+			entries = append(entries, &j.last)
+		}
+	}
+	slices.SortFunc(entries, order)
+	page := make([]Event, min(maxList, len(entries)))
+	for i := range page {
+		page[i] = *entries[i]
+	}
+	next := ""
+	if len(page) < len(entries) {
+		last := page[len(page)-1]
+		next = last.At.UTC().Format(time.RFC3339Nano) + "/" + last.Session
+	}
+	return page, next, nil
+}
+
+// Read returns events strictly after the cursor. A single oversized event is
+// returned alone so every valid record is reachable without splitting JSON.
+func (s *Store) Read(session string, after int64) ([]Event, error) {
+	page, _, err := s.ReadPage(session, after)
+	return page, err
+}
+
+// ReadPage reports whether there were additional records at the time of
+// the read. The next cursor is the final returned event's Seq.
+func (s *Store) ReadPage(session string, after int64) ([]Event, bool, error) {
+	if !sessionID.MatchString(session) || after < 0 {
+		return nil, false, errInvalid
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, false, errClosed
 	}
 	j := s.sessions[session]
 	if j == nil {
-		return nil, os.ErrNotExist
+		return nil, false, os.ErrNotExist
 	}
 	f, err := s.file(session, j, os.O_RDONLY)
 	if err != nil {
-		return nil, s.corrupt(session, j)
+		return nil, false, s.corrupt(session, j)
 	}
 	defer f.Close()
-	out := []Event{}
 	if after >= int64(len(j.records)) {
-		return out, nil
+		return []Event{}, false, nil
 	}
+	out := make([]Event, 0, min(len(j.records)-int(after), 500))
 	start := j.previous(int(after)).end
 	for i := int(after); i < len(j.records) && len(out) < 500; i++ {
 		if i > int(after) && j.records[i].end-start > maxPage {
@@ -391,9 +496,9 @@ func (s *Store) Read(session string, after int64) ([]Event, error) {
 		}
 		r, e, err := s.decode(f, session, i, j.previous(i))
 		if err != nil || r != j.records[i] {
-			return nil, s.corrupt(session, j)
+			return nil, false, s.corrupt(session, j)
 		}
 		out = append(out, e)
 	}
-	return out, nil
+	return out, int(after)+len(out) < len(j.records), nil
 }

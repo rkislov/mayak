@@ -68,6 +68,15 @@ func (m *Manager) openAudit() error {
 	}
 	var err error
 	m.audit, err = dbaudit.Open(m.cat.StateDir, m.box, cfg.Syslog)
+	if err != nil {
+		return err
+	}
+	if p.SSHAudit != nil || slices.ContainsFunc(p.Destinations, func(d destination) bool { return d.Protocol == "ssh" }) {
+		m.sshAudit, err = dbaudit.OpenSSH(m.cat.StateDir, m.box, cfg.Syslog)
+		if err != nil {
+			m.audit.Close()
+		}
+	}
 	return err
 }
 func (r DenyRule) matches(e dbaudit.Event, op, obj string) bool {

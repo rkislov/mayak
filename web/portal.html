@@ -6,6 +6,10 @@
   </div>
   <div class="flex flex-wrap gap-2">
    <!--ssh-menu-->
+   <button id="ssh-audit-open" class="tile choice text-accent" aria-haspopup="dialog" aria-controls="ssh-audit" hidden>
+    <svg viewBox="0 0 24 24" class="size-5 fill-none stroke-current stroke-2" aria-hidden="true"><use href="#terminal"/></svg>
+    Аудит SSH <span id="ssh-audit-count" class="rounded-full bg-soft px-2 py-1 text-xs tabular-nums" aria-live="polite"></span>
+   </button>
    <button id="db-audit-open" class="tile choice text-accent" aria-haspopup="dialog" aria-controls="db-audit" hidden>
     <svg viewBox="0 0 24 24" class="size-5 fill-none stroke-current stroke-2" aria-hidden="true"><use href="#pulse"/></svg>
     Аудит БД <span id="audit-count" class="rounded-full bg-soft px-2 py-1 text-xs tabular-nums" aria-live="polite"></span>
@@ -178,6 +182,17 @@
    <button id="native-close" class="choice ad-primary" autofocus>Закрыть</button>
   </div>
  </dialog>
+ <dialog id="ssh-notice" class="tile m-auto w-[min(94vw,480px)] text-ink p-6 backdrop:bg-black/50" aria-labelledby="ssh-notice-title">
+  <h2 id="ssh-notice-title" class="font-semibold text-lg">Сеанс SSH записывается</h2>
+  <p id="ssh-notice-target" class="mt-1 text-sm font-medium text-accent break-words"></p>
+  <p class="mt-4 text-sm">Маяк сохраняет команды и вывод терминала. Сотрудники с правом просмотра записей могут наблюдать за сеансом и воспроизводить его позже.</p>
+  <p id="ssh-notice-mode" class="mt-3 text-sm rounded-xl p-3 bg-soft text-accent"></p>
+  <p class="mt-3 text-sm text-muted">Не указывайте пароли и токены в командах и не выводите секреты на экран.</p>
+  <div class="mt-5 flex flex-wrap gap-2 justify-end">
+   <button id="ssh-notice-back" class="choice" autofocus>Отмена</button>
+   <button id="ssh-notice-continue" class="choice ad-primary">Продолжить</button>
+  </div>
+ </dialog>
  <dialog id="ssh-dialog" class="tile m-auto text-ink backdrop:bg-black/50" aria-labelledby="ssh-title">
   <div class="flex items-center gap-3 p-3 sm:px-5">
    <div class="icon shrink-0 max-sm:hidden"><svg class="size-6 fill-none stroke-current stroke-[1.7]" viewBox="0 0 24 24" aria-hidden="true"><use href="#terminal"/></svg></div>
@@ -185,6 +200,7 @@
     <h2 class="font-semibold truncate" id="ssh-title"></h2>
     <p id="ssh-status" class="text-xs text-muted" role="status"></p>
    </div>
+   <span id="ssh-record" class="flex items-center gap-1.5 text-xs font-medium text-muted before:rounded-full before:size-2 before:bg-red-500" hidden>Запись</span>
    <button id="ssh-expand" class="choice bg-soft text-accent" aria-label="Развернуть терминал" aria-pressed="false">
     <svg class="size-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
    </button>
@@ -319,6 +335,99 @@
   <div class="mt-5 flex flex-wrap gap-2 justify-end">
    <button class="choice" id="sql-confirm-back" autofocus>Назад</button>
    <button class="choice ad-primary" id="sql-confirm-apply"></button>
+  </div>
+ </dialog>
+ <dialog id="ssh-audit" class="tile text-ink backdrop:bg-black/50 m-auto" aria-labelledby="ssh-audit-title">
+  <header class="flex items-center flex-wrap gap-2 p-3 sm:px-5">
+   <div class="icon max-sm:hidden"><svg viewBox="0 0 24 24" class="size-6 fill-none stroke-current stroke-2" aria-hidden="true"><use href="#terminal"/></svg></div>
+   <div class="mr-auto">
+    <h2 id="ssh-audit-title" class="text-xl font-semibold">Аудит SSH</h2>
+    <p id="ssh-audit-mode" class="text-xs text-muted"></p>
+   </div>
+   <button id="ssh-audit-refresh" class="choice text-accent">Обновить</button>
+   <button id="ssh-audit-close" class="choice bg-soft text-accent" autofocus>Закрыть</button>
+  </header>
+  <p id="ssh-audit-status" role="status" class="px-4 text-sm"></p>
+  <div id="ssh-audit-layout">
+   <aside class="sql-pane p-3 flex flex-col gap-3">
+    <div class="ad-roles" role="group" aria-label="Раздел аудита SSH">
+     <button data-ssh-audit="sessions" aria-pressed="true">Сеансы</button>
+     <button data-ssh-audit="alerts" aria-pressed="false">Тревоги <span id="ssh-audit-alerts"></span></button>
+     <button data-ssh-audit="reads" aria-pressed="false">Просмотры</button>
+    </div>
+    <input id="ssh-audit-search" type="search" class="ad-field" autocomplete="off" spellcheck="false" aria-label="Поиск по журналу SSH" placeholder="Пользователь, узел, IP">
+    <div id="ssh-audit-list" class="overflow-auto min-h-0 grid gap-2 content-start"></div>
+    <button id="ssh-audit-more" class="choice bg-soft text-accent shrink-0" aria-controls="ssh-audit-list" hidden>Показать ещё</button>
+   </aside>
+   <section id="ssh-audit-inspector" class="sql-pane p-3 sm:p-4 overflow-auto">
+    <div id="ssh-audit-empty" class="text-center text-muted text-sm py-12">
+     <svg viewBox="0 0 24 24" class="size-12 fill-none stroke-current stroke-[1.4] text-accent mx-auto mb-4" aria-hidden="true"><use href="#terminal"/></svg>
+     <p id="ssh-audit-prompt">Выберите сеанс или тревогу.</p>
+    </div>
+    <div id="ssh-audit-content" hidden>
+     <header class="flex flex-wrap gap-2 items-center mb-3">
+      <div class="min-w-0 flex-1">
+       <h3 id="ssh-audit-session" class="font-semibold break-words"></h3>
+       <p id="ssh-audit-meta" class="text-xs text-muted mt-1 break-words"></p>
+      </div>
+      <button id="ssh-audit-stop" class="choice bg-soft text-accent" hidden>Завершить сеанс</button>
+     </header>
+     <p id="ssh-audit-interrupted" class="bg-orange-100 text-orange-900 text-sm rounded-xl p-3 mb-3" role="status" hidden>Запись прервана. В журнале нет события завершения сеанса.</p>
+     <div id="ssh-audit-player" hidden>
+      <div class="rounded-2xl overflow-hidden" id="ssh-audit-console">
+       <div class="flex flex-wrap gap-2 px-3 py-2 text-xs items-center">
+        <span id="ssh-audit-state" role="status" class="mr-auto"></span>
+        <span id="ssh-audit-size" class="tabular-nums max-sm:hidden"></span>
+        <div class="flex items-center" id="ssh-audit-zoom" role="group" aria-label="Размер текста записи">
+         <button id="ssh-audit-smaller" aria-label="Уменьшить текст">А−</button>
+         <button id="ssh-audit-fit" class="tabular-nums" aria-label="Подобрать размер текста по ширине" title="По ширине"></button>
+         <button id="ssh-audit-larger" aria-label="Увеличить текст">А+</button>
+        </div>
+        <button id="ssh-audit-expand" class="rounded-lg p-1.5 cursor-pointer hover:bg-white/15" title="Развернуть запись" aria-label="Развернуть запись" aria-pressed="false">
+         <svg class="size-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
+        </button>
+       </div>
+       <div id="ssh-audit-viewport" class="overflow-auto px-2 pb-2" role="region" aria-label="Запись терминала SSH, только просмотр" tabindex="0">
+        <div id="ssh-audit-screen" inert></div>
+       </div>
+      </div>
+      <div class="flex items-center gap-3 mt-4">
+       <input id="ssh-audit-seek" type="range" min="0" max="0" step="1" value="0" class="accent-accent flex-1 min-w-0 cursor-pointer" aria-label="Время воспроизведения SSH">
+       <span id="ssh-audit-position" class="text-xs tabular-nums text-muted"></span>
+      </div>
+      <div class="flex flex-wrap gap-2 items-center mt-2">
+       <button id="ssh-audit-play" class="choice ad-primary">Воспроизвести</button>
+       <select id="ssh-audit-speed" class="text-sm text-accent p-1" aria-label="Скорость воспроизведения SSH">
+        <option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option>
+       </select>
+       <button id="ssh-audit-live" class="choice bg-soft text-accent ml-auto" aria-pressed="false" hidden>В эфире</button>
+      </div>
+     </div>
+     <p id="ssh-audit-info" class="text-xs text-muted mt-2"></p>
+     <section class="mt-3 border-t border-line pt-2">
+      <h3 class="font-semibold text-sm">Детали события</h3>
+      <div id="ssh-audit-detail" class="grid text-sm gap-2 mt-2 break-words"></div>
+     </section>
+    </div>
+   </section>
+   <aside class="sql-pane p-3 flex flex-col gap-3">
+    <h3 class="font-semibold text-sm">Хронология</h3>
+    <input id="ssh-audit-filter" type="search" class="ad-field" autocomplete="off" spellcheck="false" aria-label="Поиск по командам и событиям SSH" placeholder="Команда или событие">
+    <div id="ssh-audit-timeline" class="overflow-auto min-h-0 grid gap-1 content-start"></div>
+    <div id="ssh-audit-pages" class="flex gap-1 items-center justify-between text-xs text-muted tabular-nums" hidden>
+     <button id="ssh-audit-prev" class="choice bg-soft text-accent" aria-label="Предыдущие события SSH">←</button>
+     <span id="ssh-audit-range"></span>
+     <button id="ssh-audit-next" class="choice bg-soft text-accent" aria-label="Следующие события SSH">→</button>
+    </div>
+   </aside>
+  </div>
+ </dialog>
+ <dialog id="ssh-audit-confirm" class="tile m-auto w-[min(94vw,440px)] text-ink p-6 backdrop:bg-black/50" aria-labelledby="ssh-audit-confirm-title">
+  <h2 id="ssh-audit-confirm-title" class="text-lg font-semibold">Завершить сеанс SSH?</h2>
+  <p id="ssh-audit-confirm-text" class="text-sm text-muted mt-2 break-words"></p>
+  <div class="mt-5 flex gap-2 justify-end">
+   <button id="ssh-audit-back" class="choice" autofocus>Отмена</button>
+   <button id="ssh-audit-apply" class="choice ad-primary">Завершить</button>
   </div>
  </dialog>
  <dialog id="db-audit" class="tile text-ink backdrop:bg-black/50 m-auto" aria-labelledby="audit-title">

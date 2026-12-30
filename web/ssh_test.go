@@ -1,9 +1,11 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +18,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/rkislov/mayak/internal/ad"
+	"github.com/rkislov/mayak/internal/dbaudit"
 	"github.com/rkislov/mayak/internal/localuser"
 	"golang.org/x/crypto/ssh"
 )
@@ -88,12 +91,20 @@ func sshEcho(t *testing.T, password string) (string, string, <-chan struct{}) {
 	return l.Addr().String(), ssh.FingerprintSHA256(host.PublicKey()), done
 }
 
-func TestLocalPortalSSH(t *testing.T) {
+func TestLocalPortalSSH(t *testing.T)   { testPortalSSH(t, false) }
+func TestSSHAuditObserver(t *testing.T) { testPortalSSH(t, true) }
+
+func testPortalSSH(t *testing.T, recorded bool) {
+	t.Helper()
 	remotePass := rand.Text()
 	target, pin, disconnected := sshEcho(t, remotePass)
-	srv, request, login, admin, userPass := testPortal(t, map[string]any{"destinations": []map[string]any{
+	pub := map[string]any{"destinations": []map[string]any{
 		{"protocol": "ssh", "target": target, "host_key": pin, "control": true},
-	}}, remotePass)
+	}}
+	if recorded {
+		pub["ssh_audit"] = map[string]any{"reviewers": []string{"local:admin"}, "alert": []string{"uname"}}
+	}
+	srv, request, login, admin, userPass := testPortal(t, pub, remotePass)
 	request(admin, "GET", "/api/directory", nil, 403, nil)
 	spec := ad.Spec{Name: "Linux", Scope: ad.Scope{Protocol: "ssh", Target: target, User: "target"}, Auth: "password", Control: true}
 	request(admin, "PUT", "/api/connections", ad.Edit{Revision: "initial", Spec: spec, Secret: remotePass}, 200, nil)
@@ -117,7 +128,7 @@ func TestLocalPortalSSH(t *testing.T) {
 		request(user, "GET", path, nil, 403, nil)
 	}
 	request(user, "GET", "/api/desktops", nil, 200, &cards)
-	if len(cards) != 1 || !cards[0].Available || !cards[0].Control || cards[0].Native {
+	if len(cards) != 1 || cards[0].Recording != recorded || cards[0].Controlled || !cards[0].Available || !cards[0].Control || cards[0].Native {
 		t.Fatal("unexpected SSH card")
 	}
 	path := "/api/desktops/" + cards[0].ID + "/ssh"
@@ -171,7 +182,10 @@ func TestLocalPortalSSH(t *testing.T) {
 			t.Fatal("wrong terminal output")
 		}
 	}
-	const input = "Маяк\x03"
+	input := "Маяк\x03"
+	if recorded {
+		input = "uname -s\r\n"
+	}
 	if err := ws.Write(ctx, websocket.MessageBinary, []byte(input)); err != nil {
 		t.Fatal(err)
 	}
@@ -180,6 +194,89 @@ func TestLocalPortalSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect("120x40")
+	if recorded {
+		const api = "/api/ssh-audit"
+		var summary ad.SSHAuditSummary
+		request(user, "GET", api, nil, 403, nil)
+		request(admin, "GET", api, nil, 200, &summary)
+		if !summary.Full || len(summary.Active) != 1 || len(summary.Alerts) != 1 || len(summary.Sessions) != 1 {
+			t.Fatal("expected a single active session and observation alert")
+		}
+		id := summary.Active[0]
+		alert := summary.Alerts[0]
+		if alert.Session != id || alert.Rule != "uname" || alert.Status != "guessed" || len(alert.Data) != 0 || alert.User != "local:operator" || alert.Source != "127.0.0.1" || alert.Client != "web" || alert.Role != "target" || !strings.HasPrefix(alert.Policy, "interactive-") {
+			t.Fatal("incorrect or unsafe alert")
+		}
+		path := api + "/" + id
+		request(user, "GET", path, nil, 403, nil)
+		request(user, "POST", path+"/stop", struct{}{}, 403, nil)
+		request(admin, "GET", path+"?after=-1", nil, 400, nil)
+		request(admin, "GET", api+"/unknown", nil, 404, nil)
+		request(admin, "GET", "/api/db-audit/"+id, nil, 404, nil)
+		var page struct {
+			Events []dbaudit.Event
+			More   bool
+		}
+		request(admin, "GET", path, nil, 200, &page)
+		if page.More || len(page.Events) < 6 || page.Events[0].Kind != "open" {
+			t.Fatal("missing initial recording")
+		}
+		var out bytes.Buffer
+		var resize, command bool
+		for i, e := range page.Events {
+			if e.Seq != int64(i+1) || e.Session != id || e.Connection != cards[0].ID || bytes.Contains(e.Data, []byte(grant.Token)) {
+				t.Fatal("invalid sequence, binding or admission leak")
+			}
+			if e.Data == nil {
+				continue
+			}
+			var data struct {
+				Bytes      []byte
+				Cols, Rows int
+				Command    string
+			}
+			if err := json.Unmarshal(e.Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			switch e.Kind {
+			case "output":
+				out.Write(data.Bytes)
+			case "resize":
+				resize = resize || data.Cols == 120 && data.Rows == 40
+			case "command":
+				command = data.Command == "uname -s" && e.Alert
+			case "input":
+				if len(data.Bytes) > 0 || data.Command != "" {
+					t.Fatal("raw keystrokes in input log")
+				}
+			}
+		}
+		if out.String() != input+"120x40" || !command || !resize {
+			t.Fatal("recording differs from web terminal")
+		}
+		after := fmt.Sprint(page.Events[len(page.Events)-1].Seq)
+		request(admin, "GET", path+"?after="+after, nil, 200, &page)
+		if len(page.Events) != 0 || page.More {
+			t.Fatal("poll repeated frames")
+		}
+		request(admin, "POST", path+"/stop", struct{}{}, 204, nil)
+		event(ws, "error")
+		select {
+		case <-disconnected:
+		case <-ctx.Done():
+			t.Fatal("target survived admin stop")
+		}
+		request(admin, "GET", path+"?after="+after, nil, 200, &page)
+		if len(page.Events) < 2 || page.Events[0].Kind != "stop" || !strings.Contains(page.Events[0].Message, "local:admin") || page.Events[len(page.Events)-1].Status != "stopped" {
+			t.Fatal("stop not journalled")
+		}
+		request(admin, "GET", api, nil, 200, &summary)
+		if len(summary.Active) != 0 || len(summary.Sessions) != 2 {
+			t.Fatal("inspection journal or closure missing")
+		}
+		request(admin, "POST", path+"/stop", struct{}{}, 404, nil)
+		return
+	}
 	for _, u := range list.Users {
 		if u.Username == edit.Username {
 			edit.ID = u.ID

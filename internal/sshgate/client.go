@@ -1,4 +1,4 @@
-// Package sshgate connects authorized interactive terminals to pinned SSH hosts.
+// Package sshgate connects authorized terminals to pinned SSH hosts.
 package sshgate
 
 import (
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,8 @@ var (
 type Target struct {
 	Address, User, Auth, Fingerprint string
 	Secret                           []byte
+	Policy                           *Policy
+	Audit                            func(Event) error
 }
 
 // ValidFingerprint accepts canonical unpadded ssh.FingerprintSHA256 values.
@@ -95,6 +98,16 @@ type Shell struct {
 	in                       io.WriteCloser
 	out                      *io.PipeReader
 	inputMu                  sync.Mutex
+	outputMu                 sync.Mutex
+	auditMu                  sync.Mutex
+	audit                    func(Event) error
+	auditErr                 error
+	auditDone                bool
+	echo                     echoTracker
+	policy                   Policy
+	control                  *controller
+	closeOnce                sync.Once
+	closed                   chan struct{}
 	done                     chan struct{}
 	status                   int
 	err                      error
@@ -110,7 +123,7 @@ func Open(ctx context.Context, t Target, cols, rows int) (*Shell, error) {
 	if err != nil {
 		return nil, err
 	}
-	return openConfigured(ctx, t.Address, cols, rows, cfg)
+	return openConfigured(ctx, t, cols, rows, cfg)
 }
 
 // OpenSigner authenticates with just the selected signer. No stored target
@@ -126,10 +139,19 @@ func OpenSigner(ctx context.Context, t Target, cols, rows int, signer ssh.Signer
 	if err != nil {
 		return nil, err
 	}
-	return openConfigured(ctx, t.Address, cols, rows, cfg)
+	return openConfigured(ctx, t, cols, rows, cfg)
 }
 
-func openConfigured(ctx context.Context, addr string, cols, rows int, cfg *ssh.ClientConfig) (*Shell, error) {
+func openConfigured(ctx context.Context, t Target, cols, rows int, cfg *ssh.ClientConfig) (*Shell, error) {
+	var policy Policy
+	if t.Policy != nil {
+		if err := t.Policy.Validate(); err != nil {
+			return nil, err
+		}
+		policy = Policy{Mode: t.Policy.Mode, Allow: slices.Clone(t.Policy.Allow),
+			Deny: slices.Clone(t.Policy.Deny), Alert: slices.Clone(t.Policy.Alert)}
+	}
+	addr := t.Address
 	setup, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(setup, "tcp", addr)
@@ -137,7 +159,9 @@ func openConfigured(ctx context.Context, addr string, cols, rows int, cfg *ssh.C
 		return nil, err
 	}
 	r, w := io.Pipe()
-	s := &Shell{conn: conn, out: r, done: make(chan struct{}), initialCols: cols, initialRows: rows}
+	s := &Shell{conn: conn, out: r, done: make(chan struct{}), initialCols: cols, initialRows: rows,
+		closed: make(chan struct{}), policy: policy, audit: t.Audit}
+	output := &terminalOutput{shell: s, dest: w}
 	stop := context.AfterFunc(ctx, func() { s.Close() })
 	started := false
 	defer func() {
@@ -163,12 +187,23 @@ func openConfigured(ctx context.Context, addr string, cols, rows int, cfg *ssh.C
 	if err != nil {
 		return nil, err
 	}
-	s.session.Stdout, s.session.Stderr = w, w
-	if err := s.session.RequestPty("xterm-256color", rows, cols, nil); err != nil {
+	if err := s.record(Event{Kind: "resize", Cols: cols, Rows: rows}, nil); err != nil {
 		return nil, err
 	}
-	if err := s.session.Shell(); err != nil {
-		return nil, err
+	run := s.session.Wait
+	if policy.Mode == "controlled" {
+		if err := s.startExecutor(); err != nil {
+			return nil, err
+		}
+		run = func() error { return s.control.serve(s, output) }
+	} else {
+		s.session.Stdout, s.session.Stderr = output, output
+		if err := s.session.RequestPty("xterm-256color", rows, cols, nil); err != nil {
+			return nil, err
+		}
+		if err := s.session.Shell(); err != nil {
+			return nil, err
+		}
 	}
 	if err := conn.SetDeadline(time.Time{}); err != nil {
 		return nil, err
@@ -177,7 +212,7 @@ func openConfigured(ctx context.Context, addr string, cols, rows int, cfg *ssh.C
 	go func() {
 		// Session.Wait drains both output copies before returning. Closing
 		// the pipe here lets callers read the last bytes before calling Wait.
-		err := s.session.Wait()
+		err := run()
 		var exit *ssh.ExitError
 		switch {
 		case ctx.Err() != nil:
@@ -186,6 +221,13 @@ func openConfigured(ctx context.Context, addr string, cols, rows int, cfg *ssh.C
 			s.status = exit.ExitStatus()
 		case err != nil:
 			s.status, s.err = 255, err
+		}
+		status := "completed"
+		if s.err != nil {
+			status = "unknown"
+		}
+		if auditErr := s.record(Event{Kind: "exit", Status: status, Code: s.status}, nil); auditErr != nil {
+			s.status, s.err = 255, auditErr
 		}
 		stop()
 		conn.Close()
@@ -200,6 +242,12 @@ func (s *Shell) Read(p []byte) (int, error) { return s.out.Read(p) }
 func (s *Shell) Write(p []byte) (int, error) {
 	s.inputMu.Lock()
 	defer s.inputMu.Unlock()
+	if err := s.record(Event{Kind: "input", Code: len(p)}, p); err != nil {
+		return 0, err
+	}
+	if s.control != nil {
+		return s.control.write(s, p)
+	}
 	return s.in.Write(p)
 }
 
@@ -207,6 +255,13 @@ func (s *Shell) Write(p []byte) (int, error) {
 func (s *Shell) CloseWrite() error {
 	s.inputMu.Lock()
 	defer s.inputMu.Unlock()
+	if s.control != nil {
+		if !s.control.eof {
+			s.control.eof = true
+			close(s.control.input)
+		}
+		return nil
+	}
 	return s.in.Close()
 }
 
@@ -214,13 +269,22 @@ func (s *Shell) Resize(cols, rows int) error {
 	if !ValidSize(cols, rows) {
 		return errSize
 	}
+	if err := s.record(Event{Kind: "resize", Cols: cols, Rows: rows}, nil); err != nil {
+		return err
+	}
+	if s.control != nil {
+		return nil
+	}
 	return s.session.WindowChange(rows, cols)
 }
 
 // Close interrupts blocked reads and writes, including an unread output pipe.
 func (s *Shell) Close() error {
-	s.out.Close()
-	s.conn.Close()
+	s.closeOnce.Do(func() {
+		close(s.closed)
+		s.out.Close()
+		s.conn.Close()
+	})
 	return nil
 }
 

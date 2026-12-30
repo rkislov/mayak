@@ -26,6 +26,9 @@ type SSHAdmission struct {
 }
 
 type sshSession struct {
+	rec          *sshRecording
+	remote       string
+	menu         bool
 	visitor      Visitor
 	id, instance string
 	done         <-chan struct{}
@@ -54,6 +57,9 @@ func (s *sshSession) current(m *Manager) (publication, bool) {
 }
 
 func (s *sshSession) client() string {
+	if s.menu {
+		return "меню"
+	}
 	if s.listener != nil {
 		return "OpenSSH"
 	}
@@ -181,12 +187,17 @@ func (b *Broker) connectSSH(s *sshSession, p publication, cols, rows int) (*sshg
 	if err != nil || p.Protocol != "ssh" || !dst.Control || !sshgate.ValidSize(cols, rows) {
 		return nil, ErrHidden
 	}
+	t, err := b.sshTarget(s, p, dst, cols, rows)
+	if err != nil {
+		return nil, err
+	}
 	secret, err := m.box.Open(nil, nil, p.Sealed, p.binding())
 	if err != nil {
 		return nil, ErrHidden
 	}
 	defer clear(secret)
-	shell, err := sshgate.Open(s.ctx, sshgate.Target{Address: p.Target, User: p.User, Auth: p.Auth, Fingerprint: dst.HostKey, Secret: secret}, cols, rows)
+	t.Secret = secret
+	shell, err := s.loginSSH(sshgate.Open(s.ctx, t, cols, rows))
 	if err != nil {
 		return nil, err
 	}
@@ -205,6 +216,7 @@ func (b *Broker) serveSSH(s *sshSession, signer ssh.Signer, a SSHAdmission) {
 		if err != nil {
 			return
 		}
+		s.remote = c.RemoteAddr().String()
 		err = sshgate.Serve(s.ctx, c, signer, a.Username, a.Code, func(cols, rows int) (*sshgate.Shell, error) {
 			b.mu.Lock()
 			p, err := b.claimSSH(s)
@@ -216,7 +228,7 @@ func (b *Broker) serveSSH(s *sshSession, signer ssh.Signer, a SSHAdmission) {
 		})
 		select {
 		case <-s.activated:
-			s.end(err)
+			b.endSSH(s, err)
 			return
 		default:
 			log.Printf("SSH · отказ до открытия терминала %s, подключение %s", s.client(), s.id)
@@ -229,7 +241,8 @@ func (b *Broker) serveSSH(s *sshSession, signer ssh.Signer, a SSHAdmission) {
 	}
 }
 
-func (s *sshSession) end(err error) {
+func (b *Broker) endSSH(s *sshSession, err error) {
+	b.finishSSH(s, err)
 	// Neither remote errors nor terminal contents belong in the event log.
 	result := "завершён"
 	if s.ctx.Err() != nil {
@@ -241,7 +254,7 @@ func (s *sshSession) end(err error) {
 }
 
 // WebSSH runs the terminal bridge for exactly one valid browser admission.
-func (b *Broker) WebSSH(ctx context.Context, v Visitor, id, token string, done <-chan struct{}, cols, rows int,
+func (b *Broker) WebSSH(ctx context.Context, v Visitor, id, token, remote string, done <-chan struct{}, cols, rows int,
 	bridge func(context.Context, *sshgate.Shell) error) (err error) {
 	b.mu.Lock()
 	s := b.ssh[token]
@@ -258,7 +271,8 @@ func (b *Broker) WebSSH(ctx context.Context, v Visitor, id, token string, done <
 	b.mu.Unlock()
 	defer b.sshWG.Done()
 	defer s.cancel()
-	defer func() { s.end(err) }()
+	s.remote = remote
+	defer func() { b.endSSH(s, err) }()
 	stop := context.AfterFunc(ctx, s.cancel)
 	defer stop()
 	shell, err := b.connectSSH(s, p, cols, rows)

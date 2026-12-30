@@ -76,6 +76,9 @@ func Serve(ctx context.Context, conn net.Conn, key ssh.Signer, username, code st
 		return err
 	}
 	cfg := &ssh.ServerConfig{MaxAuthTries: 1, PasswordCallback: passwordCheck(username, code)}
+	cfg.BannerCallback = func(ssh.ConnMetadata) string {
+		return "Маяк · Команды и вывод SSH могут записываться. Возможен просмотр администратором.\r\n"
+	}
 	cfg.AddHostKey(key)
 	server, channels, globals, err := ssh.NewServerConn(conn, cfg)
 	if err != nil {

@@ -31,7 +31,7 @@ func WithDirectory(overview http.Handler, b *ad.Broker) http.Handler {
 			api.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path != "/db-audit.js" && r.URL.Path != "/connections.js" && r.URL.Path != "/directory.js" && r.URL.Path != "/users.js" && !strings.HasPrefix(r.URL.Path, "/api/") {
+		if r.URL.Path != "/ssh-audit.js" && r.URL.Path != "/db-audit.js" && r.URL.Path != "/connections.js" && r.URL.Path != "/directory.js" && r.URL.Path != "/users.js" && !strings.HasPrefix(r.URL.Path, "/api/") {
 			overview.ServeHTTP(w, r)
 			return
 		}
@@ -52,7 +52,7 @@ func directoryAPI(b *ad.Broker) http.Handler {
 		m = b.Directory
 	}
 	mux := http.NewServeMux()
-	for _, file := range []string{"directory.js", "portal.js", "connections.js", "users.js", "terminal.js", "database.js", "dbeaver.js", "db-audit.js", "ssh-menu.js", "xterm.min.js"} {
+	for _, file := range []string{"directory.js", "portal.js", "connections.js", "users.js", "terminal.js", "database.js", "dbeaver.js", "db-audit.js", "ssh-audit.js", "ssh-menu.js", "xterm.min.js"} {
 		mux.Handle("GET /"+file, http.FileServerFS(assets))
 	}
 	write := func(w http.ResponseWriter, data any) {
@@ -102,6 +102,7 @@ func directoryAPI(b *ad.Broker) http.Handler {
 	databaseRoutes(mux, b)
 	dbeaverRoutes(mux, b)
 	dbAuditRoutes(mux, b)
+	sshAuditRoutes(mux, b)
 	mux.HandleFunc("GET /api/desktops/ssh-menu", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := webauth.Current(r)
 		w.Header().Set("Cache-Control", "no-store")

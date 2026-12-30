@@ -29,6 +29,7 @@ import (
 // outbound destinations and local ports. Browsers supply no filesystem paths.
 type Publisher struct {
 	DBeaver      *dbeaver.Config `json:"dbeaver,omitempty"`
+	SSHAudit     *SSHAuditConfig `json:"ssh_audit,omitempty"`
 	Audit        AuditConfig     `json:"audit,omitempty"`
 	Native       *NativeConfig   `json:"native,omitempty"`
 	DB           *DBConfig       `json:"db,omitempty"`
@@ -39,13 +40,14 @@ type Publisher struct {
 	Destinations []destination   `json:"destinations"`
 }
 type destination struct {
-	Protocol string `json:"protocol"`
-	Target   string `json:"target"`
-	Control  bool   `json:"control"`
-	CA       string `json:"ca,omitempty"`
-	HostKey  string `json:"host_key,omitempty"`
-	Database string `json:"database,omitempty"`
-	User     string `json:"user,omitempty"`
+	SSHPolicy *sshgate.Policy `json:"ssh_policy,omitempty"`
+	Protocol  string          `json:"protocol"`
+	Target    string          `json:"target"`
+	Control   bool            `json:"control"`
+	CA        string          `json:"ca,omitempty"`
+	HostKey   string          `json:"host_key,omitempty"`
+	Database  string          `json:"database,omitempty"`
+	User      string          `json:"user,omitempty"`
 }
 
 type Spec struct {
@@ -203,6 +205,9 @@ func (m *Manager) restore(pubs map[string]publication) error {
 		if err := p.DB.validate(used); err != nil {
 			return err
 		}
+	}
+	if err := p.validateSSHAudit(); err != nil {
+		return err
 	}
 	dbSeen := map[string]bool{}
 	needsViewer := false
@@ -417,15 +422,17 @@ type Visitor struct {
 	ObjectID      string
 }
 type Card struct {
-	DBeaver   bool   `json:"dbeaver,omitempty"`
-	Agent     bool   `json:"agent,omitempty"`
-	Database  string `json:"database,omitempty"`
-	Native    bool   `json:"native,omitempty"`
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Protocol  string `json:"protocol"`
-	Control   bool   `json:"control"`
-	Available bool   `json:"available"`
+	Recording  bool   `json:"recording,omitempty"`
+	Controlled bool   `json:"controlled,omitempty"`
+	DBeaver    bool   `json:"dbeaver,omitempty"`
+	Agent      bool   `json:"agent,omitempty"`
+	Database   string `json:"database,omitempty"`
+	Native     bool   `json:"native,omitempty"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Protocol   string `json:"protocol"`
+	Control    bool   `json:"control"`
+	Available  bool   `json:"available"`
 }
 
 func cardID(k string) string {
@@ -481,7 +488,13 @@ func (m *Manager) Cards(v Visitor) ([]Card, string) {
 		native := published && !agent && (d.Protocol == "rdp" && p.Native != nil || d.Protocol == "ssh" && p.SSH != nil && len(p.SSH.Ports) > 0 || isDB(d.Protocol) && p.DB != nil)
 		available := d.Port != 0 || LocalProtocol(d.Protocol) && published
 		desktop := published && isDB(d.Protocol) && p.DBeaver != nil && m.video != nil
-		cards = append(cards, Card{DBeaver: desktop, Agent: agent, ID: cardID(k), Database: d.Database, Name: d.Name, Protocol: d.Protocol, Control: g.Operator, Available: available, Native: native})
+		recording, controlled := false, false
+		if published && d.Protocol == "ssh" && p.SSHAudit != nil {
+			recording = true
+			dst, _ := p.destination(m.publications[k].Spec)
+			controlled = p.sshPolicy(dst).Mode == "controlled"
+		}
+		cards = append(cards, Card{Recording: recording, Controlled: controlled, DBeaver: desktop, Agent: agent, ID: cardID(k), Database: d.Database, Name: d.Name, Protocol: d.Protocol, Control: g.Operator, Available: available, Native: native})
 	})
 	slices.SortFunc(cards, func(a, b Card) int { return strings.Compare(a.Name, b.Name) })
 	return cards, id

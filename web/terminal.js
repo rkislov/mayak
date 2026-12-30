@@ -22,6 +22,7 @@ const sshTerminal = (() => {
     pasteDialog.close();
     for (const button of buttons) button.disabled = true;
     el('ssh-close').textContent = 'Закрыть';
+    el('ssh-record').hidden = true;
     status(message);
   }
   function close() {
@@ -128,6 +129,7 @@ const sshTerminal = (() => {
     const s = session = {id:d.id,controller:new AbortController(),queued:0};
     el('ssh-title').textContent = d.name;
     el('ssh-size').textContent = '';
+    el('ssh-record').hidden = !d.recording;
     el('ssh-close').textContent = 'Завершить';
     for (const button of buttons) button.disabled = true;
     status('SSH · Подключаемся…');

@@ -21,6 +21,7 @@ import (
 )
 
 func main() {
+	version := flag.Bool("version", false, "Показать версию «Маяка»")
 	profile := flag.String("profile", "default", "Локальный профиль демонстрации")
 	cert := flag.String("cert", "", "Сертификат HTTPS для веб-входа")
 	key := flag.String("key", "", "Ключ HTTPS для веб-входа")
@@ -28,6 +29,10 @@ func main() {
 	var auth webauth.Config
 	auth.Flags(flag.CommandLine, false)
 	flag.Parse()
+	if *version {
+		fmt.Println("Маяк 0.3.0")
+		return
+	}
 	if flag.NArg() != 0 || *port < 1 || *port > 65535 {
 		log.Fatal("Проверьте параметры запуска и порт")
 	}

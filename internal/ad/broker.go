@@ -28,6 +28,7 @@ type Broker struct {
 	nativeWG  sync.WaitGroup
 	ssh       map[string]*sshSession
 	sshWG     sync.WaitGroup
+	sshActive map[string]*sshSession
 	stopMenu  context.CancelFunc
 	db        map[string]*dbSession
 	dbWG      sync.WaitGroup
@@ -232,6 +233,9 @@ func (b *Broker) Close() {
 	b.nativeWG.Wait()
 	b.sshWG.Wait()
 	b.dbWG.Wait()
+	if b.Directory != nil && b.Directory.sshAudit != nil {
+		b.Directory.sshAudit.Close()
+	}
 	if b.Directory != nil && b.Directory.audit != nil {
 		b.Directory.audit.Close()
 	}

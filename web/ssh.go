@@ -69,7 +69,7 @@ func sshRoutes(mux *http.ServeMux, b *ad.Broker) {
 			defer cancel()
 			readTerminal(ctx, c, ready)
 		}()
-		err = b.WebSSH(ctx, id.Visitor, r.PathValue("id"), hello.Token, id.Done(), hello.Cols, hello.Rows,
+		err = b.WebSSH(ctx, id.Visitor, r.PathValue("id"), hello.Token, r.RemoteAddr, id.Done(), hello.Cols, hello.Rows,
 			func(active context.Context, s *sshgate.Shell) error {
 				if err := sendTerminal(active, c, map[string]any{"type": "ready"}); err != nil {
 					return err
@@ -83,6 +83,9 @@ func sshRoutes(mux *http.ServeMux, b *ad.Broker) {
 		}
 		if err != nil {
 			msg := "Не удалось подключиться по SSH. Проверьте доступность сервера и учётную запись."
+			if errors.Is(err, ad.ErrSSHAudit) {
+				msg = "Не удалось записать сеанс SSH. Подключение закрыто."
+			}
 			if errors.Is(err, ad.ErrHidden) {
 				msg = "Допуск недействителен. Откройте подключение заново."
 			}

@@ -121,6 +121,7 @@ type Manager struct {
 	cat          catalog
 	box          cipher.AEAD
 	audit        *dbaudit.Store
+	sshAudit     *dbaudit.Store
 	publications map[string]publication
 	// Serialize LDAP and persistence, never block serving current decisions
 	// behind a slow network call. All published maps are immutable.

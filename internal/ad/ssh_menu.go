@@ -140,18 +140,21 @@ func (b *Broker) menuLogin(parent context.Context, c *net.TCPConn, cfg *SSHConfi
 				}
 			}
 		}()
-		return b.menu(active, v, t)
+		return b.menu(active, v, t, c.RemoteAddr().String())
 	})
 	if errors.Is(err, sshgate.ErrHandshake) {
 		log.Printf("SSH · отказ входа в меню, адрес %s", ip)
 	}
 }
 
-func (b *Broker) menu(ctx context.Context, v Visitor, t *sshgate.Terminal) error {
+func (b *Broker) menu(ctx context.Context, v Visitor, t *sshgate.Terminal, remote string) error {
 	console := term.NewTerminal(t, "Маяк > ")
 	w, h := t.Size()
 	console.SetSize(w, h)
 	fmt.Fprintln(console, "Маяк · только разрешённые подключения. SQL и результаты могут записываться.")
+	if b.Directory.cat.Publisher.SSHAudit != nil {
+		fmt.Fprintln(console, "Маяк записывает команды и вывод SSH. Назначенные аудиторы могут наблюдать за сеансом.")
+	}
 	for {
 		cards, _ := b.Directory.Cards(v)
 		var entries []Card
@@ -163,6 +166,9 @@ func (b *Broker) menu(ctx context.Context, v Visitor, t *sshgate.Terminal) error
 			detail := "терминал"
 			if c.Agent {
 				detail = "личный ключ · ssh -A"
+			}
+			if c.Controlled {
+				detail += " · только разрешённые операции"
 			}
 			if isDB(c.Protocol) {
 				detail = c.Database + " · чтение"
@@ -195,16 +201,17 @@ func (b *Broker) menu(ctx context.Context, v Visitor, t *sshgate.Terminal) error
 				fmt.Fprintln(console, "Нужен вход по ключу с ssh -A.")
 				continue
 			}
-			return b.menuHost(ctx, v, t, card)
+			return b.menuHost(ctx, v, t, card, remote)
 		}
 		return b.menuDB(ctx, v, t, card, console)
 	}
 }
 
-func (b *Broker) menuHost(ctx context.Context, v Visitor, t *sshgate.Terminal, c Card) error {
-	s := &sshSession{visitor: v, id: c.ID, done: ctx.Done(), activated: make(chan struct{})}
+func (b *Broker) menuHost(ctx context.Context, v Visitor, t *sshgate.Terminal, c Card, remote string) (result error) {
+	s := &sshSession{menu: true, remote: remote, visitor: v, id: c.ID, done: ctx.Done(), activated: make(chan struct{})}
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	defer s.cancel()
+	defer func() { b.endSSH(s, result) }()
 	p, ok := s.current(b.Directory)
 	if !ok || c.Agent != (p.Auth == "agent") {
 		return ErrHidden
@@ -223,7 +230,12 @@ func (b *Broker) menuHost(ctx context.Context, v Visitor, t *sshgate.Terminal, c
 			fmt.Fprint(t, "Агент не подтвердил ключ входа.\r\n")
 			return err
 		}
-		shell, err = sshgate.OpenSigner(s.ctx, sshgate.Target{Address: p.Target, User: p.User, Auth: "agent", Fingerprint: dst.HostKey}, w, h, signer)
+		target, err := b.sshTarget(s, p, dst, w, h)
+		if err != nil {
+			channel.Close()
+			return err
+		}
+		shell, err = s.loginSSH(sshgate.OpenSigner(s.ctx, target, w, h, signer))
 		channel.Close()
 		if err != nil {
 			fmt.Fprint(t, "Сервер не подтвердил ключ или доступ.\r\n")

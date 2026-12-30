@@ -217,3 +217,38 @@
   #dbeaver-dialog header{@apply gap-1.5 px-2}
  }
 }
+@source "./ssh-audit.js";
+@layer components{
+ #ssh-audit-open[data-warning=true] #ssh-audit-count,#ssh-audit-alerts:not(:empty){@apply rounded-full bg-orange-100 text-orange-900 px-2 py-1}
+ body:has(#ssh-audit[open]){overflow:hidden}
+ #ssh-audit{@apply w-[min(97vw,1640px)] h-[95dvh] max-w-none max-h-none overflow-hidden}
+ #ssh-audit[open]{@apply flex flex-col}
+ #ssh-audit .choice{@apply text-xs rounded-xl py-2 px-3}
+ #ssh-audit-layout{@apply grid gap-3 p-3 flex-1 min-h-0;grid-template-columns: minmax(266px,21%) minmax(0,1fr) minmax(216px,19%);background:var(--bg)}
+ #ssh-audit-layout .ad-roles button{@apply px-1}
+ #ssh-audit-status:not(:empty){@apply px-5 pb-2 text-accent}
+ #ssh-audit-list button,#ssh-audit-timeline button{@apply cursor-pointer text-left rounded-xl p-2.5 text-sm min-w-0 border border-line;overflow-wrap:anywhere}
+ #ssh-audit-list button:hover,#ssh-audit-timeline button:hover{@apply border-accent}
+ #ssh-audit-layout [aria-current=true]{@apply bg-soft border-accent text-accent}
+ #ssh-audit-layout button[data-warning=true]{border-inline-start:4px solid #e57a39}
+ #ssh-audit-list [data-active=true] bdi::before{content:'';@apply inline-block rounded-full mr-1.5 size-2 bg-emerald-500}
+ #ssh-audit-console{background:var(--shell);color:var(--glow)}
+ #ssh-audit-live[aria-pressed=true]::before{content:'';@apply rounded-full size-2 bg-emerald-500}
+ #ssh-audit-viewport{max-height:clamp(180px,46dvh,calc(95dvh - 425px))}
+ #ssh-audit-zoom{@apply bg-white/10 rounded-lg}
+ #ssh-audit-zoom button{@apply cursor-pointer px-2 py-1.5 rounded-lg font-semibold hover:bg-white/15}
+ #ssh-audit-layout.expanded{grid-template-columns:minmax(0,1fr)}
+ #ssh-audit-layout.expanded #ssh-audit-viewport{max-height:max(180px,calc(95dvh - 275px))}
+ #ssh-audit-layout.expanded #ssh-audit-expand{@apply bg-white/20}
+ #ssh-audit-viewport:focus-visible{outline:2px solid var(--glow);outline-offset:-2px}
+ #ssh-audit-screen{width:max-content;min-width:100%}
+ #ssh-audit-timeline [data-kind=command] bdi,#ssh-audit-timeline [data-kind=denied] bdi{@apply font-mono line-clamp-3 text-xs}
+ #ssh-audit-detail>*{@apply min-w-0}
+ #ssh-audit-detail pre{@apply rounded-xl text-sm whitespace-pre-wrap p-3 overflow-auto max-h-56;overflow-wrap:anywhere;background:var(--bg)}
+ @media (max-width:1023px){
+  #ssh-audit{@apply w-screen h-dvh rounded-none overflow-auto}
+  #ssh-audit-layout{@apply flex flex-col flex-none}
+  #ssh-audit-layout aside{@apply max-h-80}
+  #ssh-audit-inspector{overflow:visible}
+ }
+}

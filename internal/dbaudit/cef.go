@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,23 +20,41 @@ import (
 )
 
 var (
-	shortID = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,80}$`)
-	loginID = regexp.MustCompile(`^[\pL\pN._:@-]{1,128}$`)
-	dbName  = regexp.MustCompile(`^[\pL\pN._-]{1,128}$`)
+	shortID   = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,80}$`)
+	loginID   = regexp.MustCompile(`^[\pL\pN._:@-]{1,128}$`)
+	dbName    = regexp.MustCompile(`^[\pL\pN._-]{1,128}$`)
+	sshName   = regexp.MustCompile(`^[\pL\pN ._:@()-]{1,128}$`)
+	sshPolicy = regexp.MustCompile(`^(interactive|controlled)-[0-9a-f]{12}$`)
 )
 
 // Only explicitly allowed fields go into the queue. Never enqueue Event or
 // format arbitrary fields as free-form CEF messages.
 func cef(e Event) string {
-	switch e.Kind {
-	case "open", "close", "query", "reply", "prepare", "denied", "client", "read", "stop", "login", "video":
-	default:
-		return ""
-	}
-	switch e.Status {
-	case "ok", "denied", "error", "running", "unknown":
-	default:
-		e.Status = "unknown"
+	ssh := e.Protocol == "ssh"
+	domain, prefix, name := dbDomain, "db", "Database"
+	if ssh {
+		domain, prefix, name = sshDomain, "ssh", "SSH"
+		// Command events carry only metadata to the SIEM. Raw streams,
+		// resizes and any unrecognized event kinds stay in the journal.
+		switch e.Kind {
+		case "open", "login", "command", "denied", "exit", "close", "stop", "read", "incident":
+		default:
+			return ""
+		}
+		if !shortID.MatchString(e.Status) {
+			e.Status = "unknown"
+		}
+	} else {
+		switch e.Kind {
+		case "open", "close", "query", "reply", "prepare", "denied", "client", "read", "stop", "login", "video":
+		default:
+			return ""
+		}
+		switch e.Status {
+		case "ok", "denied", "error", "running", "unknown":
+		default:
+			e.Status = "unknown"
+		}
 	}
 	level, severity := 6, 2
 	switch {
@@ -48,8 +67,8 @@ func cef(e Event) string {
 	}
 	var b strings.Builder
 	// RFC 5424: local0, UTC with microseconds, no hostname, PID or SD.
-	fmt.Fprintf(&b, "<%d>1 %s - mayak - db-audit - CEF:0|Mayak|Mayak|1|db-%s|Database %s|%d|",
-		16*8+level, e.At.UTC().Format("2006-01-02T15:04:05.000000Z"), e.Kind, e.Kind, severity)
+	fmt.Fprintf(&b, "<%d>1 %s - mayak - %s - CEF:0|Mayak|Mayak|1|%s-%s|%s %s|%d|",
+		16*8+level, e.At.UTC().Format("2006-01-02T15:04:05.000000Z"), domain, prefix, e.Kind, name, e.Kind, severity)
 	fmt.Fprintf(&b, "rt=%d externalId=%d outcome=%s", e.At.UnixMilli(), e.Seq, e.Status)
 	if sessionID.MatchString(e.Session) {
 		fmt.Fprintf(&b, " cs1Label=session cs1=%s", e.Session)
@@ -57,26 +76,44 @@ func cef(e Event) string {
 	if sessionID.MatchString(e.Connection) {
 		fmt.Fprintf(&b, " cs2Label=connection cs2=%s", e.Connection)
 	}
-	if e.Protocol == "postgres" || e.Protocol == "mysql" {
+	if ssh || e.Protocol == "postgres" || e.Protocol == "mysql" {
 		fmt.Fprintf(&b, " app=%s", e.Protocol)
 	}
 	if loginID.MatchString(e.User) && len(e.User) <= 256 {
 		fmt.Fprintf(&b, " suser=%s", e.User)
 	}
-	if dbName.MatchString(e.Database) && len(e.Database) <= 256 {
-		fmt.Fprintf(&b, " cs3Label=database cs3=%s", e.Database)
-	}
-	if shortID.MatchString(e.Role) {
-		fmt.Fprintf(&b, " cs4Label=role cs4=%s", e.Role)
+	if ssh {
+		if ip, err := netip.ParseAddr(e.Source); err == nil && ip.Zone() == "" {
+			fmt.Fprintf(&b, " src=%s", ip.Unmap())
+		}
+		if sshName.MatchString(e.Database) && len(e.Database) <= 256 {
+			fmt.Fprintf(&b, " cs3Label=target cs3=%s", e.Database)
+		}
+		if loginID.MatchString(e.Role) && len(e.Role) <= 256 {
+			fmt.Fprintf(&b, " cs4Label=login cs4=%s", e.Role)
+		}
+		if sshPolicy.MatchString(e.Policy) {
+			fmt.Fprintf(&b, " flexString1Label=policy flexString1=%s", e.Policy)
+		}
+	} else {
+		if dbName.MatchString(e.Database) && len(e.Database) <= 256 {
+			fmt.Fprintf(&b, " cs3Label=database cs3=%s", e.Database)
+		}
+		if shortID.MatchString(e.Role) {
+			fmt.Fprintf(&b, " cs4Label=role cs4=%s", e.Role)
+		}
 	}
 	if shortID.MatchString(e.Rule) {
 		fmt.Fprintf(&b, " cs5Label=rule cs5=%s", e.Rule)
 	}
-	if e.Client == "web" || e.Client == "native" || e.Client == "ssh" || e.Client == "dbeaver" {
+	if e.Client == "web" || e.Client == "native" || e.Client == "ssh" || !ssh && e.Client == "dbeaver" {
 		fmt.Fprintf(&b, " cs6Label=client cs6=%s", e.Client)
 	}
-	fmt.Fprintf(&b, " cn1Label=durationMs cn1=%d cn2Label=rows cn2=%d cn3Label=affected cn3=%d flexString1Label=transaction flexString1=%t flexString2Label=alert flexString2=%t",
-		e.MS, e.Rows, e.Affected, e.Tx, e.Alert)
+	fmt.Fprintf(&b, " cn1Label=durationMs cn1=%d", e.MS)
+	if !ssh {
+		fmt.Fprintf(&b, " cn2Label=rows cn2=%d cn3Label=affected cn3=%d flexString1Label=transaction flexString1=%t", e.Rows, e.Affected, e.Tx)
+	}
+	fmt.Fprintf(&b, " flexString2Label=alert flexString2=%t", e.Alert)
 	return b.String()
 }
 
@@ -127,7 +164,7 @@ func (x *exporter) enqueue(e Event) {
 		select {
 		case x.queue <- msg:
 		default:
-			log.Print("Очередь syslog CEF переполнена, событие сохранено только в журнале БД")
+			log.Print("Очередь syslog CEF переполнена, событие не отправлено")
 		}
 	}
 }
@@ -165,7 +202,7 @@ func (x *exporter) run(ctx context.Context) {
 			}
 			cancel()
 			if err != nil {
-				log.Print("Не удалось подключиться к syslog CEF. Событие осталось в журнале БД")
+				log.Print("Не удалось подключиться к syslog CEF. Событие не отправлено")
 				continue
 			}
 		}
@@ -180,7 +217,7 @@ func (x *exporter) run(ctx context.Context) {
 		if err != nil {
 			conn.Close()
 			conn = nil
-			log.Print("Ошибка отправки syslog CEF. Событие осталось в журнале БД")
+			log.Print("Ошибка отправки syslog CEF. Событие не отправлено")
 		}
 	}
 }

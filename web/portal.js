@@ -7,6 +7,34 @@
   const consent = el('dbeaver-consent'), proceed = el('db-notice-continue');
   let grant;
 
+  const sshNotice = el('ssh-notice');
+  const sshContinue = el('ssh-notice-continue');
+  function openSSH(d,native) {
+    const launch = current => native ? requestNative(current) : sshTerminal.open(current);
+    if (!d.recording) return launch(d);
+    el('ssh-notice-target').textContent = d.name + (native ? ' · SSH-клиент' : ' · Веб-терминал');
+    el('ssh-notice-mode').textContent = d.controlled ?
+      'Строгий режим. В терминале можно выбрать только разрешённые операции из списка.' :
+      'Интерактивный режим. Команды определяются приблизительно по выводу терминала. Скрытый ввод не записывается.';
+    sshContinue.onclick = () => {
+      if (!sshNotice.open) return;
+      sshNotice.close();
+      const current = entries.find(item => item.id === d.id && item.protocol === 'ssh' &&
+        item.control && item.recording && item.controlled === d.controlled && !item.agent &&
+        (native ? item.native : item.available));
+      if (!current) {
+        el('launch-error').textContent = 'Условия доступа изменились. Проверьте подключение и повторите попытку.';
+        return;
+      }
+      launch(current);
+    };
+    sshNotice.showModal();
+  }
+  el('ssh-notice-back').onclick = () => sshNotice.close();
+  sshNotice.onclose = () => { if (!sshNotice.open) sshContinue.onclick = null; };
+  document.addEventListener('signedout',() => sshNotice.close());
+  window.addEventListener('pagehide',() => sshNotice.close());
+
   function warnRecording(d,client) {
     if (notice.open || opening) return;
     const remote = client === 'dbeaver', native = client === 'native';
@@ -222,7 +250,8 @@
       row.querySelector('p').textContent = protocolName(d.protocol);
       row.querySelector('h2').textContent = d.name;
       row.querySelector('span').textContent = db ? d.database + ' · ' + databaseAccess(d.control) :
-        ssh ? 'Командная строка' : d.control ? 'Просмотр и управление' : 'Только просмотр';
+        ssh ? (d.controlled ? 'Разрешённые операции' : 'Командная строка') + (d.recording ? ' · Запись' : '') :
+        d.control ? 'Просмотр и управление' : 'Только просмотр';
       const open = row.querySelector('.browser-open');
       if (ssh || db) {
         open.textContent = db ? 'SQL-редактор' : 'Терминал';
@@ -241,7 +270,7 @@
         }
         native.setAttribute('aria-label',(db ? 'Открыть в клиенте БД · ' : ssh ? 'Открыть в SSH-клиенте · ' : 'Скачать .rdp · ') + d.name);
         native.disabled = opening;
-        native.onclick = () => db ? warnRecording(d,'native') : requestNative(d);
+        native.onclick = () => db ? warnRecording(d,'native') : ssh ? openSSH(d,true) : requestNative(d);
       } else native.remove();
       const remote = row.querySelector('.dbeaver-open');
       if (db && d.dbeaver === true) {
@@ -260,7 +289,7 @@
           el('launch-error').textContent = 'Для входа нужен открытый ключ SSH в локальной учётной записи. Проверьте настройки меню SSH.';
           return;
         }
-        if (ssh) return sshTerminal.open(d);
+        if (ssh) return openSSH(d,false);
         if (db) return warnRecording(d,'web');
         opening = true;
         el('launch-error').textContent = '';

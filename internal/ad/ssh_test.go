@@ -89,7 +89,7 @@ func TestSSHAdmissionBoundToLogin(t *testing.T) {
 	}
 	reject := func(v Visitor, card, token string, loginDone <-chan struct{}, cols int) {
 		t.Helper()
-		err := b.WebSSH(t.Context(), v, card, token, loginDone, cols, 24,
+		err := b.WebSSH(t.Context(), v, card, token, "127.0.0.1:1234", loginDone, cols, 24,
 			func(context.Context, *sshgate.Shell) error {
 				t.Fatal("invalid admission reached the terminal")
 				return nil

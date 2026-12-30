@@ -1,4 +1,4 @@
-// Package dbaudit journals database sessions and exports a restricted set of
+// Package dbaudit journals database and SSH sessions and exports a restricted set of
 // event metadata to a syslog receiver.
 package dbaudit
 
@@ -23,6 +23,8 @@ type Event struct {
 	Session    string          `json:"session"`
 	User       string          `json:"user"`
 	Client     string          `json:"client"`
+	Source     string          `json:"source,omitempty"`
+	Policy     string          `json:"policy,omitempty"`
 	Protocol   string          `json:"protocol"`
 	Database   string          `json:"database"`
 	Role       string          `json:"role"`
