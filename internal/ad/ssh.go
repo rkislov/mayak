@@ -30,6 +30,7 @@ type SSHAdmission struct {
 
 type sshSession struct {
 	rec          *sshRecording
+	review       *sshReview
 	target       string
 	destination  destination
 	version      string
@@ -69,6 +70,9 @@ func (m *Manager) sshBindingLocked(d destination, v Visitor) sshBinding {
 	// An explicit denial has priority regardless of the allow checkbox.
 	key.Allow = slices.DeleteFunc(key.Allow, func(name string) bool { return slices.Contains(key.Deny, name) })
 	key.Catalog = p.Catalog.Effective(key.Allow)
+	key.RequireObserver = p.RequireObserver
+	key.Approval = slices.DeleteFunc(ordered(p.Approval), func(name string) bool { return !slices.Contains(key.Allow, name) })
+	p.Approval = key.Approval
 	raw, _ := json.Marshal(struct {
 		Recording bool
 		Policy    sshgate.Policy
@@ -308,7 +312,9 @@ func (b *Broker) serveSSH(s *sshSession, signer ssh.Signer, a SSHAdmission) {
 			return
 		}
 		s.remote = c.RemoteAddr().String()
-		err = sshgate.Serve(s.ctx, c, signer, a.Username, a.Code, func(cols, rows int) (*sshgate.Shell, error) {
+		err = sshgate.ServeContext(s.ctx, c, signer, a.Username, a.Code, func(client context.Context, cols, rows int) (*sshgate.Shell, error) {
+			stop := context.AfterFunc(client, s.cancel)
+			defer stop()
 			b.mu.Lock()
 			p, err := b.claimSSH(s)
 			b.mu.Unlock()

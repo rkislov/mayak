@@ -118,14 +118,15 @@ var ErrConflict = errors.New("настройки уже изменены в др
 var ErrBusy = errors.New("идёт сверка AD. Повторите через несколько секунд")
 
 type Manager struct {
-	video        *dbvideo.Store
-	Local        *localuser.Store
-	cat          catalog
-	box          cipher.AEAD
-	audit        *dbaudit.Store
-	sshAudit     *dbaudit.Store
-	sshSettings  atomic.Pointer[sshSettings]
-	publications map[string]publication
+	video         *dbvideo.Store
+	Local         *localuser.Store
+	cat           catalog
+	box           cipher.AEAD
+	audit         *dbaudit.Store
+	sshAudit      *dbaudit.Store
+	sshSettings   atomic.Pointer[sshSettings]
+	reviewFactors sshFactors
+	publications  map[string]publication
 	// Serialize LDAP and persistence, never block serving current decisions
 	// behind a slow network call. All published maps are immutable.
 	work    sync.Mutex

@@ -46,6 +46,7 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	for i := range change.Servers {
 		s := &change.Servers[i]
 		s.Catalog = s.Catalog.Complete(s.Allow)
+		s.Approval = []string{}
 	}
 	// Settings writes must use the authenticated HTTPS origin.
 	req, err := http.NewRequestWithContext(t.Context(), "PUT", srv.URL+settingsPath, strings.NewReader("{}"))
@@ -75,7 +76,7 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	change.Servers[1].CommandRules = []ad.SSHCommandRule{
 		{Kind: "local", Subject: "local:admin", Allow: []string{"id"}, Deny: []string{"uname"}},
 	}
-	for _, key := range []string{"commandRules", "requireCommandRule", "catalog"} {
+	for _, key := range []string{"commandRules", "requireCommandRule", "catalog", "requireObserver", "approval"} {
 		raw, _ := json.Marshal(change)
 		var incomplete map[string]any
 		if err := json.Unmarshal(raw, &incomplete); err != nil {
@@ -108,6 +109,7 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	history := "/api/ssh-audit/" + management.Sessions[0].Session
 	request(reader, "GET", history, nil, 404, nil)
 	request(reader, "POST", history+"/stop", struct{}{}, 403, nil)
+	request(reader, "POST", history+"/review", ad.SSHReviewAction{Action: "prepare"}, 404, nil)
 	for _, path := range []string{settingsPath, "/ssh-settings.js", "/api/users", "/api/connections", "/api/db-audit", "/db-audit.js"} {
 		request(reader, "GET", path, nil, 403, nil)
 	}

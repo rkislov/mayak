@@ -132,11 +132,11 @@ const sshTerminal = (() => {
     el('ssh-record').hidden = !d.recording;
     el('ssh-close').textContent = 'Завершить';
     for (const button of buttons) button.disabled = true;
-    status('SSH · Подключаемся…');
+    status(d.requireObserver ? 'SSH · Ожидаем аудитора до двух минут…' : 'SSH · Подключаемся…');
     expand(false);
     dialog.showModal();
     const path = '/api/desktops/' + encodeURIComponent(d.id) + '/ssh';
-    s.timer = setTimeout(() => finish(s,'Истекло время подключения. Попробуйте ещё раз.'),45000);
+    s.timer = setTimeout(() => finish(s,'Истекло время подключения. Попробуйте ещё раз.'),d.requireObserver ? 150000 : 45000);
     try {
       const library = await import('/xterm.min.js');
       if (s.done) return;

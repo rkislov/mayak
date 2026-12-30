@@ -332,3 +332,61 @@ func TestControlledLegacyMissingOperation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestControlledApprovalAfterPolicy(t *testing.T) {
+	var sent, prompts []string
+	dst, _, target := operationTarget(t, func(ch ssh.Channel) error {
+		if _, err := io.WriteString(ch, operation.Greeting); err != nil {
+			return err
+		}
+		input := bufio.NewScanner(ch)
+		for input.Scan() {
+			sent = append(sent, input.Text())
+			if err := operation.WriteResult(ch, 0, nil); err != nil {
+				return err
+			}
+		}
+		return input.Err()
+	})
+	dst.Policy.Approval = []string{"id"}
+	if dst.Policy.Validate() == nil {
+		t.Fatal("approval without observer")
+	}
+	dst.Policy.RequireObserver = true
+	dst.Policy.Approval = []string{"date"}
+	if dst.Policy.Validate() == nil {
+		t.Fatal("approval of prohibited operation")
+	}
+	dst.Policy.Approval = []string{"id"}
+	dst.Audit = func(Event) error { return nil }
+	dst.Observer = func() error { return nil }
+	if _, err := Open(t.Context(), dst, 80, 24); err == nil {
+		t.Fatal("missing approval handler accepted")
+	}
+	dst.Approve = func(cmd string, _ <-chan struct{}) (bool, error) {
+		prompts = append(prompts, cmd)
+		return len(prompts) == 2, nil
+	}
+	s, err := Open(t.Context(), dst, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := io.WriteString(s, "id -u root\ndate\nid -u\nid  -u\nuname -s\nexit\n"); err != nil {
+		t.Fatal(err)
+	}
+	s.CloseWrite()
+	out, err := io.ReadAll(s)
+	if err != nil || !strings.Contains(string(out), "Согласование не получено") {
+		t.Fatal(string(out), err)
+	}
+	if code, err := s.Wait(); err != nil || code != 0 {
+		t.Fatal(code, err)
+	}
+	if err := target.wait(t); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(prompts, ",") != "id -u,id -u" || strings.Join(sent, ",") != "id -u,uname -s" {
+		t.Fatalf("prompts %v, sent %v", prompts, sent)
+	}
+}

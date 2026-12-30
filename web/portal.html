@@ -376,6 +376,43 @@
       </div>
       <button id="ssh-audit-stop" class="choice bg-soft text-accent" hidden>Завершить сеанс</button>
      </header>
+     <section id="ssh-audit-review" class="rounded-2xl bg-soft p-3 sm:p-4 mb-3 min-w-0" hidden>
+      <div class="flex flex-wrap gap-3 items-center">
+       <div class="min-w-0 flex-1">
+        <h4 id="ssh-audit-review-title" class="text-accent font-semibold text-sm"></h4>
+        <p id="ssh-audit-review-note" class="text-xs mt-1"></p>
+       </div>
+       <button id="ssh-audit-prepare" class="choice ad-primary" hidden>Принять наблюдение</button>
+       <button id="ssh-audit-leave" class="choice border border-line" hidden>Завершить сеанс</button>
+      </div>
+      <form id="ssh-audit-mfa" class="grid gap-3 mt-3" hidden>
+       <div id="ssh-audit-enroll" class="flex flex-wrap items-center gap-3" hidden>
+        <canvas id="ssh-audit-qr" width="240" height="240" class="w-40 max-w-full rounded-xl" aria-label="QR-код для приложения аутентификации"></canvas>
+        <div class="flex-1 text-sm min-w-36">
+         <p>Добавьте «Маяк» в приложение-аутентификатор. Отсканируйте QR-код или введите ключ вручную. Храните его в секрете.</p>
+         <code class="block text-xs font-mono break-all mt-2" id="ssh-audit-secret"></code>
+        </div>
+       </div>
+       <div class="flex flex-wrap items-end gap-2">
+        <label class="text-sm font-medium min-w-0">Код из приложения
+         <input id="ssh-audit-code" class="ad-field mt-1 block text-base w-40 max-w-full tabular-nums" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" autocomplete="one-time-code" required>
+        </label>
+        <button id="ssh-audit-join" class="choice ad-primary" type="submit">Подтвердить и начать</button>
+       </div>
+      </form>
+      <div id="ssh-audit-decision" class="mt-3 border-t border-line pt-3" hidden>
+       <div class="flex flex-wrap text-sm items-center justify-between gap-2">
+        <h4 class="font-semibold">Согласование операции</h4>
+        <span id="ssh-audit-deadline" class="text-xs tabular-nums"></span>
+       </div>
+       <pre id="ssh-audit-command" class="text-sm whitespace-pre-wrap break-all font-mono p-3 my-2 rounded-xl"></pre>
+       <div class="flex flex-wrap gap-2">
+        <button id="ssh-audit-approve" class="choice ad-primary">Разрешить один раз</button>
+        <button id="ssh-audit-reject" class="choice bg-orange-100 text-orange-900">Отклонить</button>
+       </div>
+      </div>
+      <p id="ssh-audit-review-error" class="text-xs mt-2 empty:hidden" role="status"></p>
+     </section>
      <p id="ssh-audit-interrupted" class="bg-orange-100 text-orange-900 text-sm rounded-xl p-3 mb-3" role="status" hidden>Запись прервана. В журнале нет события завершения сеанса.</p>
      <div id="ssh-audit-player" hidden>
       <div class="rounded-2xl overflow-hidden" id="ssh-audit-console">
@@ -480,6 +517,18 @@
       </div>
       <p id="ssh-settings-description" class="text-xs text-muted mt-2"></p>
      </fieldset>
+     <label class="ssh-setting-option">
+      <input id="ssh-settings-observer" type="checkbox" autocomplete="off">
+      <span class="min-w-0">
+       <span class="block text-sm font-semibold">Обязательное присутствие аудитора</span>
+       <span class="block text-xs mt-1">Подключение ждёт до двух минут. Назначенный аудитор подтверждает вход кодом TOTP и остаётся в эфире. При потере связи сеанс завершится.</span>
+      </span>
+     </label>
+     <fieldset id="ssh-settings-approval-box" class="min-w-0" hidden>
+      <legend class="text-sm font-semibold">Согласовывать каждый запуск</legend>
+      <p class="text-xs text-muted mt-1 mb-2">Аудитор увидит точную команду и параметры. На решение даётся одна минута.</p>
+      <div id="ssh-settings-approval" class="grid gap-2 sm:grid-cols-2"></div>
+     </fieldset>
      <div id="ssh-settings-strict" class="grid gap-4">
       <button id="ssh-settings-catalog-open" class="flex items-center justify-between gap-3 p-3 text-left rounded-xl bg-soft text-accent cursor-pointer" aria-haspopup="dialog">
        <span>
@@ -520,7 +569,7 @@
     </div>
     <div>
      <p id="ssh-settings-access-target" class="text-sm font-mono font-medium text-accent break-all"></p>
-     <p class="text-xs text-muted mt-1">Доступ к эфиру и архиву этого сервера, включая прежние сеансы. Назначение даёт только право просмотра.</p>
+     <p class="text-xs text-muted mt-1">Аудиторы видят эфир и архив этого сервера. При обязательном наблюдении они могут принимать сеансы и согласовывать операции. Ввод в терминал недоступен.</p>
     </div>
     <input id="ssh-settings-reviewer-search" type="search" class="ad-field" placeholder="Пользователь или группа AD" aria-label="Поиск по имени, логину или GUID группы AD" autocomplete="off" spellcheck="false">
     <div class="flex flex-wrap items-center justify-between gap-2 text-xs">

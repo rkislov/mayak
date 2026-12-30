@@ -340,3 +340,13 @@
   #ssh-settings-catalog-body{min-height:22rem}
  }
 }
+
+@layer components {
+ #ssh-audit-list button:is([data-review=waiting],[data-review=pending]){border-inline-start:4px solid #e57a39}
+ #ssh-audit-review button:disabled,#ssh-audit-player button:disabled{@apply opacity-50 cursor-not-allowed}
+ #ssh-audit-command{background:var(--card)}
+ #ssh-audit-qr{image-rendering:pixelated}
+ #ssh-audit-review-error:not(:empty){@apply rounded-lg p-2 text-sm;font-weight:500;background:var(--card)}
+ #ssh-settings-approval .ssh-setting-option{@apply font-mono}
+ #ssh-settings-approval .ssh-setting-option small{@apply font-sans}
+}

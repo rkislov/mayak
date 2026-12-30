@@ -20,6 +20,7 @@ func decodeSSHSettings(w http.ResponseWriter, r *http.Request) (ad.SSHSettingsEd
 		Servers  []struct {
 			ad.SSHServerPolicy
 			Required *bool `json:"requireCommandRule"`
+			Observer *bool `json:"requireObserver"`
 		} `json:"servers"`
 	}
 	if !decode(w, r, &body) {
@@ -30,11 +31,12 @@ func decodeSSHSettings(w http.ResponseWriter, r *http.Request) (ad.SSHSettingsEd
 		edit.Servers = make([]ad.SSHServerPolicy, len(body.Servers))
 	}
 	for i, s := range body.Servers {
-		if s.Required == nil || s.CommandRules == nil || !s.Catalog.Covers(s.Allow) {
+		if s.Observer == nil || s.Approval == nil || s.Required == nil || s.CommandRules == nil || !s.Catalog.Covers(s.Allow) {
 			http.Error(w, "Обновите страницу и передайте настройки команд для каждого сервера.", http.StatusUnprocessableEntity)
 			return ad.SSHSettingsEdit{}, false
 		}
 		s.RequireCommandRule = *s.Required
+		s.RequireObserver = *s.Observer
 		edit.Servers[i] = s.SSHServerPolicy
 	}
 	return edit, true
@@ -84,7 +86,34 @@ func sshAuditRoutes(mux *http.ServeMux, b *ad.Broker) {
 			failure(w, err)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"events": events, "more": more})
+		proof := b.SSHReviewProof(r.PathValue("session"), r.Header.Get("X-Mayak-Observer"), id.Done(), after, events, more)
+		json.NewEncoder(w).Encode(map[string]any{"events": events, "more": more, "proof": proof})
+	})
+	mux.HandleFunc("POST /api/ssh-audit/{session}/review", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := webauth.Current(r)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		if !ok || r.TLS == nil || id.Done() == nil || (!id.Admin && !id.SSHAuditor) {
+			w.WriteHeader(403)
+			return
+		}
+		var action ad.SSHReviewAction
+		if !decode(w, r, &action) {
+			return
+		}
+		result, err := b.ReviewSSH(id.Visitor, id.Admin, id.Done(), r.PathValue("session"), action)
+		switch {
+		case err == nil:
+			json.NewEncoder(w).Encode(result)
+		case errors.Is(err, ad.ErrSSHCode):
+			w.WriteHeader(422)
+		case errors.Is(err, ad.ErrSSHThrottle):
+			w.WriteHeader(429)
+		case errors.Is(err, ad.ErrConflict):
+			w.WriteHeader(409)
+		default:
+			failure(w, err)
+		}
 	})
 	settings := func(w http.ResponseWriter, r *http.Request, admin string) {
 		if !b.Directory.CanManageSSH(admin) {

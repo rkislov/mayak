@@ -14,11 +14,13 @@ import (
 )
 
 type Policy struct {
-	Catalog operation.Catalog `json:"catalog"`
-	Mode    string            `json:"mode"`
-	Allow   []string          `json:"allow"`
-	Deny    []string          `json:"deny"`
-	Alert   []string          `json:"alert"`
+	RequireObserver bool              `json:"requireObserver"`
+	Approval        []string          `json:"approval"`
+	Catalog         operation.Catalog `json:"catalog"`
+	Mode            string            `json:"mode"`
+	Allow           []string          `json:"allow"`
+	Deny            []string          `json:"deny"`
+	Alert           []string          `json:"alert"`
 }
 
 var commandName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,63}$`)
@@ -26,10 +28,15 @@ var commandName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,63}$`)
 func (p Policy) Validate() error {
 	switch p.Mode {
 	case "", "interactive":
-		if len(p.Allow)+len(p.Deny)+len(p.Catalog) != 0 {
+		if len(p.Allow)+len(p.Deny)+len(p.Catalog)+len(p.Approval) != 0 {
 			return errors.New("ssh: allow and deny require controlled mode")
 		}
 	case "controlled":
+		for _, name := range p.Approval {
+			if !p.RequireObserver || !slices.Contains(p.Allow, name) || slices.Contains(p.Deny, name) {
+				return errors.New("ssh: approval requires observation and a permitted operation")
+			}
+		}
 		if err := p.Catalog.Validate(); err != nil {
 			return err
 		}
@@ -44,7 +51,7 @@ func (p Policy) Validate() error {
 	default:
 		return errors.New("ssh: invalid policy mode")
 	}
-	return ValidateNames(p.Allow, p.Deny, p.Alert)
+	return ValidateNames(p.Allow, p.Deny, p.Alert, p.Approval)
 }
 
 // ValidateNames checks syntax and limits without revalidating an entire

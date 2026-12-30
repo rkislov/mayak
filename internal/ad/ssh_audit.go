@@ -147,6 +147,7 @@ type sshRecording struct {
 	base                         dbaudit.Event
 	start                        time.Time
 	full, ended, stopped, failed bool
+	unfinished                   json.RawMessage // a permitted controlled operation without a recorded outcome
 }
 
 func (b *Broker) sshTarget(s *sshSession, p publication, d destination, cols, rows int) (sshgate.Target, error) {
@@ -181,20 +182,43 @@ func (b *Broker) sshTarget(s *sshSession, p publication, d destination, cols, ro
 	if err := s.recordSSH(open); err != nil {
 		return sshgate.Target{}, err
 	}
+	if policy.RequireObserver {
+		if !s.rec.full {
+			return sshgate.Target{}, ErrSSHAudit
+		}
+		s.review = &sshReview{ready: make(chan struct{}), until: s.rec.start.Add(observerWait)}
+		if err := s.observeEvent("waiting", "Ожидание независимого аудитора", false); err != nil {
+			return sshgate.Target{}, err
+		}
+	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	// Opening the journal is deliberately outside b.mu. A changed policy
 	// during that I/O must prevent the credential or agent reaching the host.
 	if _, ok := s.current(m); b.closed || s.ctx.Err() != nil || !ok {
+		b.mu.Unlock()
 		return sshgate.Target{}, ErrHidden
 	}
 	if b.sshActive == nil {
 		b.sshActive = make(map[string]*sshSession)
 	}
 	b.sshActive[s.rec.base.Session] = s
+	if s.review != nil {
+		b.sshWG.Go(func() { s.monitorReviewer(m) })
+	}
+	b.mu.Unlock()
 	t := sshgate.Target{Address: p.Target, User: p.User, Auth: p.Auth, Fingerprint: d.HostKey, Policy: &policy}
 	if s.rec.full {
 		t.Audit = func(e sshgate.Event) error { return s.sshEvent(m, e) }
+	}
+	if s.review != nil {
+		if err := s.waitReviewer(m); err != nil {
+			return sshgate.Target{}, err
+		}
+		if err := s.checkSSHCommand(m); err != nil {
+			return sshgate.Target{}, err
+		}
+		t.Observer = func() error { return s.observerCurrent(m) }
+		t.Approve = func(cmd string, closed <-chan struct{}) (bool, error) { return s.approveSSH(m, cmd, closed) }
 	}
 	if policy.Mode == "controlled" {
 		t.BeforeCommand = func() error { return s.checkSSHCommand(m) }
@@ -206,19 +230,35 @@ func (s *sshSession) recordSSH(e dbaudit.Event) error {
 	r := s.rec
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ended || r.failed || (r.stopped || s.ctx.Err() != nil) && e.Kind != "close" {
+	terminal := e.Kind == "close" || e.Kind == "observe" && e.Status == "left" || e.Kind == "approval" && e.Status == "cancelled"
+	if r.ended || r.failed || (r.stopped || s.ctx.Err() != nil) && !terminal {
 		return ErrHidden
 	}
 	switch e.Kind {
 	case "stop":
 		r.stopped = true
 		s.cancel()
+	case "command":
+		if s.review != nil && e.Status == "allowed" {
+			r.unfinished = e.Data
+		}
+	case "exit":
+		if r.unfinished != nil {
+			var exit struct{ Command string }
+			if json.Unmarshal(e.Data, &exit) == nil && exit.Command != "" {
+				r.unfinished = nil
+			}
+		}
 	case "close":
 		r.ended = true
 		e.MS = time.Since(r.start).Milliseconds()
 		if r.stopped {
 			e.Status = "stopped"
 			e.Message = "Остановлен администратором"
+		}
+		if r.unfinished != nil {
+			e.Data, e.Alert, e.Rule = r.unfinished, true, "outcome-unknown"
+			e.Message += ". Исход последней операции неизвестен. Проверьте результат на сервере."
 		}
 	}
 	e.Session, e.Connection, e.User = r.base.Session, r.base.Connection, r.base.User
@@ -247,6 +287,11 @@ func (s *sshSession) checkSSHCommand(m *Manager) error {
 }
 
 func (s *sshSession) sshEvent(m *Manager, a sshgate.Event) error {
+	if s.review != nil {
+		if err := s.observerCurrent(m); err != nil {
+			return err
+		}
+	}
 	if a.Kind == "command" {
 		if err := s.checkSSHCommand(m); err != nil {
 			return err
@@ -309,6 +354,7 @@ func (b *Broker) finishSSH(s *sshSession, err error) {
 	if s.rec == nil {
 		return
 	}
+	s.closeReview()
 	e := dbaudit.Event{Kind: "close", Status: "ok", Message: "Сеанс завершён"}
 	if s.ctx.Err() != nil {
 		e.Status, e.Message = "interrupted", "Соединение прервано или доступ отозван"
@@ -322,20 +368,21 @@ func (b *Broker) finishSSH(s *sshSession, err error) {
 }
 
 type SSHAuditSummary struct {
-	Access   string          `json:"access"`
-	Content  map[string]bool `json:"content"`
-	Manage   bool            `json:"manage"`
-	CanStop  bool            `json:"canStop"`
-	Next     string          `json:"next,omitempty"`
-	Sessions []dbaudit.Event `json:"sessions"`
-	Alerts   []dbaudit.Event `json:"alerts"`
-	Active   []string        `json:"active"`
-	Full     bool            `json:"full"`
+	Reviews  map[string]string `json:"reviews"`
+	Access   string            `json:"access"`
+	Content  map[string]bool   `json:"content"`
+	Manage   bool              `json:"manage"`
+	CanStop  bool              `json:"canStop"`
+	Next     string            `json:"next,omitempty"`
+	Sessions []dbaudit.Event   `json:"sessions"`
+	Alerts   []dbaudit.Event   `json:"alerts"`
+	Active   []string          `json:"active"`
+	Full     bool              `json:"full"`
 }
 
 func (b *Broker) SSHAuditPage(v Visitor, admin bool, before string) (SSHAuditSummary, error) {
 	m := b.Directory
-	out := SSHAuditSummary{Active: []string{}, Alerts: []dbaudit.Event{}, Content: map[string]bool{}}
+	out := SSHAuditSummary{Reviews: map[string]string{}, Active: []string{}, Alerts: []dbaudit.Event{}, Content: map[string]bool{}}
 	if m == nil || m.sshAudit == nil || v.Principal == "" {
 		return out, ErrHidden
 	}
@@ -380,6 +427,7 @@ func (b *Broker) SSHAuditPage(v Visitor, admin bool, before string) (SSHAuditSum
 				out.Alerts = append(out.Alerts, e)
 			}
 		}
+		reviews := map[string]*sshSession{}
 		b.mu.Lock()
 		for id, s := range b.sshActive {
 			if s.ctx.Err() != nil {
@@ -390,6 +438,9 @@ func (b *Broker) SSHAuditPage(v Visitor, admin bool, before string) (SSHAuditSum
 				continue
 			}
 			out.Active = append(out.Active, id)
+			if rights[scope] && s.review != nil {
+				reviews[id] = s
+			}
 			// A quiet terminal must stay discoverable even when the head
 			// has rolled past its last frame.
 			if !slices.ContainsFunc(out.Sessions, func(e dbaudit.Event) bool { return e.Session == id }) {
@@ -400,6 +451,9 @@ func (b *Broker) SSHAuditPage(v Visitor, admin bool, before string) (SSHAuditSum
 			}
 		}
 		b.mu.Unlock()
+		for id, s := range reviews {
+			out.Reviews[id] = s.reviewState(v)
+		}
 	}
 	if m.sshRights(v, admin).version() != out.Access {
 		return SSHAuditSummary{}, ErrHidden

@@ -423,18 +423,19 @@ type Visitor struct {
 	ObjectID      string
 }
 type Card struct {
-	SSHVersion string `json:"ssh_version,omitempty"`
-	Recording  bool   `json:"recording,omitempty"`
-	Controlled bool   `json:"controlled,omitempty"`
-	DBeaver    bool   `json:"dbeaver,omitempty"`
-	Agent      bool   `json:"agent,omitempty"`
-	Database   string `json:"database,omitempty"`
-	Native     bool   `json:"native,omitempty"`
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Protocol   string `json:"protocol"`
-	Control    bool   `json:"control"`
-	Available  bool   `json:"available"`
+	SSHVersion      string `json:"ssh_version,omitempty"`
+	RequireObserver bool   `json:"requireObserver,omitempty"`
+	Recording       bool   `json:"recording,omitempty"`
+	Controlled      bool   `json:"controlled,omitempty"`
+	DBeaver         bool   `json:"dbeaver,omitempty"`
+	Agent           bool   `json:"agent,omitempty"`
+	Database        string `json:"database,omitempty"`
+	Native          bool   `json:"native,omitempty"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Protocol        string `json:"protocol"`
+	Control         bool   `json:"control"`
+	Available       bool   `json:"available"`
 }
 
 func cardID(k string) string {
@@ -502,6 +503,7 @@ func (m *Manager) Cards(v Visitor) ([]Card, string) {
 			visitor.ObjectID = g.ID
 			binding := m.sshBindingLocked(dst, visitor)
 			card.Recording = binding.recording
+			card.RequireObserver = binding.policy.RequireObserver
 			card.Controlled = binding.policy.Mode == "controlled"
 			if binding.recording {
 				card.SSHVersion = binding.version

@@ -37,6 +37,9 @@ type Target struct {
 	// BeforeCommand revalidates the session after the terminal echo and
 	// immediately before dispatching each operation to the remote executor.
 	BeforeCommand func() error
+	// Observer validates the live reviewer before setup, input and output.
+	Observer func() error
+	Approve  func(string, <-chan struct{}) (bool, error)
 }
 
 // ValidFingerprint accepts canonical unpadded ssh.FingerprintSHA256 values.
@@ -105,6 +108,8 @@ type Shell struct {
 	auditMu                  sync.Mutex
 	audit                    func(Event) error
 	beforeCommand            func() error
+	observer                 func() error
+	approve                  func(string, <-chan struct{}) (bool, error)
 	auditErr                 error
 	auditDone                bool
 	echo                     echoTracker
@@ -152,8 +157,16 @@ func openConfigured(ctx context.Context, t Target, cols, rows int, cfg *ssh.Clie
 		if err := t.Policy.Validate(); err != nil {
 			return nil, err
 		}
-		policy = Policy{Mode: t.Policy.Mode, Catalog: t.Policy.Catalog.Clone(), Allow: slices.Clone(t.Policy.Allow),
+		policy = Policy{RequireObserver: t.Policy.RequireObserver, Approval: slices.Clone(t.Policy.Approval), Mode: t.Policy.Mode, Catalog: t.Policy.Catalog.Clone(), Allow: slices.Clone(t.Policy.Allow),
 			Deny: slices.Clone(t.Policy.Deny), Alert: slices.Clone(t.Policy.Alert)}
+	}
+	if policy.RequireObserver {
+		if t.Observer == nil || t.Audit == nil || len(policy.Approval) > 0 && t.Approve == nil {
+			return nil, errors.New("ssh: missing observer")
+		}
+		if err := t.Observer(); err != nil {
+			return nil, err
+		}
 	}
 	addr := t.Address
 	setup, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -164,7 +177,7 @@ func openConfigured(ctx context.Context, t Target, cols, rows int, cfg *ssh.Clie
 	}
 	r, w := io.Pipe()
 	s := &Shell{conn: conn, out: r, done: make(chan struct{}), initialCols: cols, initialRows: rows,
-		closed: make(chan struct{}), policy: policy, audit: t.Audit, beforeCommand: t.BeforeCommand}
+		closed: make(chan struct{}), policy: policy, audit: t.Audit, observer: t.Observer, approve: t.Approve, beforeCommand: t.BeforeCommand}
 	output := &terminalOutput{shell: s, dest: w}
 	stop := context.AfterFunc(ctx, func() { s.Close() })
 	started := false
@@ -241,13 +254,26 @@ func openConfigured(ctx context.Context, t Target, cols, rows int, cfg *ssh.Clie
 	return s, nil
 }
 
-func (s *Shell) Read(p []byte) (int, error) { return s.out.Read(p) }
+func (s *Shell) Read(p []byte) (int, error) {
+	n, err := s.out.Read(p)
+	if n > 0 && s.observer != nil {
+		if check := s.observer(); check != nil {
+			return 0, check
+		}
+	}
+	return n, err
+}
 
 func (s *Shell) Write(p []byte) (int, error) {
 	s.inputMu.Lock()
 	defer s.inputMu.Unlock()
 	if err := s.record(Event{Kind: "input", Code: len(p)}, p); err != nil {
 		return 0, err
+	}
+	if s.observer != nil {
+		if err := s.observer(); err != nil {
+			return 0, err
+		}
 	}
 	if s.control != nil {
 		return s.control.write(s, p)
@@ -278,6 +304,11 @@ func (s *Shell) Resize(cols, rows int) error {
 	}
 	if s.control != nil {
 		return nil
+	}
+	if s.observer != nil {
+		if err := s.observer(); err != nil {
+			return err
+		}
 	}
 	return s.session.WindowChange(rows, cols)
 }

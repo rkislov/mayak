@@ -203,6 +203,20 @@ func commandRuleChanges(before SSHSettingsView, after *sshSettings) string {
 			rules[r.Subject] = r
 		}
 		var lines []string
+		if old.RequireObserver != server.RequireObserver {
+			label := "отключено"
+			if server.RequireObserver {
+				label = "включено"
+			}
+			lines = append(lines, "Обязательное наблюдение · "+label)
+		}
+		if !slices.Equal(old.Approval, server.Approval) {
+			label := strings.Join(server.Approval, ", ")
+			if label == "" {
+				label = "нет операций"
+			}
+			lines = append(lines, "Согласование каждого запуска · "+label)
+		}
 		oldOps := map[string]operation.Variants{}
 		for _, e := range old.Catalog {
 			oldOps[e.Name] = e.Variants

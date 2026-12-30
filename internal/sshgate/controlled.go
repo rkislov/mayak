@@ -78,7 +78,11 @@ func (c *controller) serve(s *Shell, out io.Writer) error {
 	var menu strings.Builder
 	for _, name := range s.policy.Allow {
 		if !slices.Contains(s.policy.Deny, name) {
-			menu.WriteString("  " + s.policy.Catalog.Lookup(name).Usage() + "\r\n")
+			label := ""
+			if slices.Contains(s.policy.Approval, name) {
+				label = "  · по согласованию"
+			}
+			menu.WriteString("  " + s.policy.Catalog.Lookup(name).Usage() + label + "\r\n")
 		}
 	}
 	banner := "Для вашей учётной записи нет разрешённых операций. Выход — exit.\r\n" + prompt
@@ -190,12 +194,27 @@ func (c *controller) process(s *Shell, out io.Writer, line string, invalid bool)
 	if e.Kind == "command" {
 		name, _, _ := strings.Cut(e.Command, " ")
 		e.Rule = s.alert(name)
+		if slices.Contains(s.policy.Approval, name) {
+			if _, err := io.WriteString(out, "Ожидание согласования · "+e.Command+"\r\n"); err != nil {
+				return err
+			}
+			allowed, err := s.approve(e.Command, s.closed)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				e.Kind, e.Status, e.Rule = "denied", "denied", "approval-denied"
+			}
+		}
 	}
 	if err := s.record(e, nil); err != nil {
 		return err
 	}
 	if e.Kind == "denied" {
 		reason := "Операция запрещена политикой."
+		if e.Rule == "approval-denied" {
+			reason = "Согласование не получено. Команда не выполнена."
+		}
 		if e.Rule == "invalid-arguments" {
 			reason = "Недопустимые параметры операции."
 		}
@@ -211,6 +230,11 @@ func (c *controller) process(s *Shell, out io.Writer, line string, invalid bool)
 	// A slow terminal may have blocked the echo across a policy update.
 	if s.beforeCommand != nil {
 		if err := s.beforeCommand(); err != nil {
+			return err
+		}
+	}
+	if s.observer != nil {
+		if err := s.observer(); err != nil {
 			return err
 		}
 	}

@@ -66,6 +66,17 @@ func terminalSize(req *ssh.Request, cols, rows int) (int, int, bool) {
 // reach open, where the caller revalidates access and consumes the admission.
 func Serve(ctx context.Context, conn net.Conn, key ssh.Signer, username, code string,
 	open func(cols, rows int) (*Shell, error)) error {
+	if open == nil {
+		conn.Close()
+		return errors.New("ssh: incomplete admission")
+	}
+	return ServeContext(ctx, conn, key, username, code, func(_ context.Context, w, h int) (*Shell, error) { return open(w, h) })
+}
+
+// ServeContext cancels a pending connection when the authenticated SSH
+// client disconnects, including during a wait for a live reviewer.
+func ServeContext(ctx context.Context, conn net.Conn, key ssh.Signer, username, code string,
+	open func(context.Context, int, int) (*Shell, error)) error {
 	defer conn.Close()
 	if key == nil || username == "" || code == "" || open == nil {
 		return errors.New("ssh: incomplete admission")
@@ -85,6 +96,9 @@ func Serve(ctx context.Context, conn net.Conn, key ssh.Signer, username, code st
 		return errors.Join(ErrHandshake, err)
 	}
 	defer server.Close()
+	clientCtx, disconnect := context.WithCancel(ctx)
+	defer disconnect()
+	go func() { _ = server.Wait(); disconnect() }()
 	go ssh.DiscardRequests(globals) // Deny all global requests, including tcpip-forward.
 
 	var ch ssh.Channel
@@ -136,7 +150,7 @@ func Serve(ctx context.Context, conn net.Conn, key ssh.Signer, username, code st
 					if err := conn.SetDeadline(time.Time{}); err != nil {
 						return err
 					}
-					shell, err = open(cols, rows)
+					shell, err = open(clientCtx, cols, rows)
 					if shell == nil && err == nil {
 						err = errors.New("ssh: target unavailable")
 					}

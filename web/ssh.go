@@ -92,6 +92,9 @@ func sshRoutes(mux *http.ServeMux, b *ad.Broker) {
 		}
 		if err != nil {
 			msg := "Не удалось подключиться по SSH. Проверьте доступность сервера и учётную запись."
+			if errors.Is(err, ad.ErrSSHReview) {
+				msg = "Наблюдение не подтверждено. Подключение закрыто."
+			}
 			if errors.Is(err, ad.ErrSSHAudit) {
 				msg = "Не удалось записать сеанс SSH. Подключение закрыто."
 			}

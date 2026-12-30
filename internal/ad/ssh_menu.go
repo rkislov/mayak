@@ -170,6 +170,9 @@ func (b *Broker) menu(ctx context.Context, v Visitor, t *sshgate.Terminal, remot
 			if c.Agent {
 				detail = "личный ключ · ssh -A"
 			}
+			if c.RequireObserver {
+				detail += " · требуется аудитор"
+			}
 			if c.Controlled {
 				detail += " · только разрешённые операции"
 			}
@@ -254,6 +257,9 @@ func (b *Broker) menuHost(ctx context.Context, v Visitor, t *sshgate.Terminal, c
 	dst := s.destination
 	w, h := t.Size()
 	var shell *sshgate.Shell
+	if c.RequireObserver {
+		fmt.Fprint(t, "Ожидание аудитора в веб-портале · до двух минут.\r\n")
+	}
 	if c.Agent {
 		fmt.Fprintf(t, "Личный ключ · %s@%s · %s\r\n", p.User, p.Target, dst.HostKey)
 		signer, channel, err := t.Signer(s.ctx)

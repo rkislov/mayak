@@ -85,7 +85,7 @@ func (m *Manager) restoreSSHSettings(data []byte) error {
 	}
 	defer clear(raw)
 	var cfg sshSettings
-	if json.Unmarshal(raw, &cfg) != nil || cfg.Revision == "" || (cfg.Version != 0 && cfg.Version != 2 && cfg.Version != 3 && cfg.Version != 4) {
+	if json.Unmarshal(raw, &cfg) != nil || cfg.Revision == "" || (cfg.Version != 0 && cfg.Version != 2 && cfg.Version != 3 && cfg.Version != 4 && cfg.Version != 5) {
 		return bad
 	}
 	// A legacy snapshot granted access to all its destinations. Migrate
@@ -108,6 +108,13 @@ func (m *Manager) restoreSSHSettings(data []byte) error {
 				}
 			}
 			s.Catalog = s.Catalog.Complete(s.Allow)
+		}
+		if cfg.Version < 5 {
+			s.Approval = []string{}
+			s.RequireObserver = false
+		}
+		if s.Approval == nil || s.RequireObserver && !cfg.Enabled {
+			return bad
 		}
 		if !s.Catalog.Covers(s.Allow) {
 			return bad
@@ -269,6 +276,7 @@ func (b *Broker) sshConfiguration() (SSHSettingsView, map[string]string) {
 		policy.Allow = append([]string{}, policy.Allow...)
 		policy.Deny = append([]string{}, policy.Deny...)
 		policy.Alert = append([]string{}, policy.Alert...)
+		policy.Approval = append([]string{}, policy.Approval...)
 		list := append([]string{}, names[strings.ToLower(d.Target)]...)
 		slices.Sort(list)
 		server, ok := byTarget[d.Target]
@@ -311,7 +319,7 @@ func validateSSHSettings(e SSHSettingsEdit, view SSHSettingsView, ids map[string
 	if view.Required && !*e.Enabled {
 		return nil, errors.New("обязательная запись задана в каталоге сервера")
 	}
-	cfg := &sshSettings{Version: 4, Revision: rand.Text(), Enabled: *e.Enabled, LocalIDs: map[string]string{}, Servers: []SSHServerPolicy{}}
+	cfg := &sshSettings{Version: 5, Revision: rand.Text(), Enabled: *e.Enabled, LocalIDs: map[string]string{}, Servers: []SSHServerPolicy{}}
 	groups := map[string]bool{}
 	for _, g := range view.Groups {
 		groups[g.ID] = true
@@ -356,6 +364,12 @@ func validateSSHSettings(e SSHSettingsEdit, view SSHSettingsView, ids map[string
 		if s.Mode == "" || s.Allow == nil || s.Deny == nil || s.Alert == nil {
 			return nil, errors.New("для каждого узла нужны режим и три списка правил")
 		}
+		if s.RequireObserver && !cfg.Enabled {
+			return nil, errors.New("для обязательного наблюдения включите запись")
+		}
+		if len(s.Approval) > 0 && (!s.RequireObserver || s.Mode != "controlled") {
+			return nil, errors.New("для согласования операций включите строгий режим и обязательное наблюдение")
+		}
 		if !cfg.Enabled && (s.Mode != "interactive" || len(s.Alert) > 0) {
 			return nil, errors.New("для строгого режима и оповещений включите запись")
 		}
@@ -372,6 +386,8 @@ func validateSSHSettings(e SSHSettingsEdit, view SSHSettingsView, ids map[string
 		s.Allow = slices.Clone(s.Allow)
 		s.Deny = slices.Clone(s.Deny)
 		s.Alert = slices.Clone(s.Alert)
+		s.Approval = append([]string{}, s.Approval...)
+		slices.Sort(s.Approval)
 		cfg.Servers = append(cfg.Servers, s)
 	}
 	slices.SortFunc(cfg.Servers, func(a, b SSHServerPolicy) int { return strings.Compare(a.Target, b.Target) })
@@ -420,7 +436,23 @@ func (b *Broker) SaveSSHConfiguration(ctx context.Context, admin string, edit SS
 	b.mu.Lock()
 	m.sshSettings.Store(cfg)
 	b.reconcileSSHPoliciesLocked()
+	var supervised []*sshSession
+	for _, s := range b.sshActive {
+		if s.review != nil {
+			supervised = append(supervised, s)
+		}
+	}
 	b.mu.Unlock()
+	// Revoke reviewers before the next settings write, even if a subsequent
+	// edit restores the exact same assignments between two monitor ticks.
+	for _, s := range supervised {
+		g := s.review
+		g.mu.Lock()
+		if g.done != nil {
+			s.presentLocked(m)
+		}
+		g.mu.Unlock()
+	}
 	mode := "только подключения"
 	if cfg.Enabled {
 		mode = "полная запись"
