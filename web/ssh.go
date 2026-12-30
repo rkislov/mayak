@@ -20,7 +20,16 @@ func sshRoutes(mux *http.ServeMux, b *ad.Broker) {
 		return func(w http.ResponseWriter, r *http.Request) {
 			id, _ := webauth.Current(r)
 			w.Header().Set("Cache-Control", "no-store")
-			a, err := b.IssueSSH(id.Visitor, r.PathValue("id"), id.Done(), native)
+			const header = "X-Mayak-SSH-Policy"
+			if values := r.Header.Values(header); len(values) > 1 || len(values) == 1 && values[0] == "" {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
+			a, err := b.IssueSSHWithPolicy(id.Visitor, r.PathValue("id"), id.Done(), native, r.Header.Get(header))
+			if errors.Is(err, ad.ErrSSHPolicyChanged) {
+				w.WriteHeader(http.StatusPreconditionFailed)
+				return
+			}
 			if errors.Is(err, ad.ErrCapacity) {
 				w.WriteHeader(409)
 				return

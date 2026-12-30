@@ -252,3 +252,35 @@
   #ssh-audit-inspector{overflow:visible}
  }
 }
+@source "./ssh-settings.js";
+@layer components{
+ #ssh-settings{@apply w-[min(96vw,1240px)] h-[min(94dvh,875px)] max-w-none max-h-none overflow-hidden}
+ #ssh-settings[open]{@apply flex flex-col}
+ #ssh-settings .choice,#ssh-settings-confirm .choice{@apply text-sm px-4 py-2.5 rounded-xl}
+ #ssh-settings-layout{@apply grid gap-3 p-3 flex-1 min-w-0 min-h-0 overflow-hidden;grid-template-columns:minmax(232px,23%) minmax(0,1fr) minmax(248px,25%);background:var(--bg)}
+ #ssh-settings-layout .tile{@apply rounded-2xl}
+ #ssh-settings .ad-field{@apply py-2.5 text-sm min-w-0}
+ .ssh-setting-count{@apply inline-block rounded-full bg-soft text-accent text-xs font-medium px-2.5 py-1 whitespace-nowrap}
+ .ssh-setting-node,.ssh-setting-option{@apply text-left rounded-xl p-2.5 min-w-0 border border-line cursor-pointer hover:border-accent;overflow-wrap:anywhere}
+ .ssh-setting-option{@apply flex gap-2 items-start}
+ .ssh-setting-option input{@apply size-4 shrink-0 mt-0.5 cursor-pointer accent-accent}
+ .ssh-setting-option:has(:checked),.ssh-setting-node[aria-pressed=true]{@apply bg-soft border-accent text-accent}
+ .ssh-setting-node[data-changed=true] small::before{content:'';@apply inline-block rounded-full size-2 mr-1 bg-accent}
+ .ssh-setting-modes{@apply rounded-xl p-1;background:var(--bg)}
+ .ssh-setting-modes label{@apply relative text-center text-sm font-medium px-1 py-2 rounded-lg}
+ .ssh-setting-modes label:has(:checked){@apply bg-accent shadow-sm;color:var(--card)}
+ .ssh-setting-modes label:has(:disabled){@apply opacity-50}
+ .ssh-setting-modes label:has(:focus-visible){@apply outline-2 outline-offset-2 outline-accent}
+ .ssh-setting-modes input{@apply absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed}
+ #ssh-settings-allow .ssh-setting-option{@apply font-mono}
+ #ssh-settings-allow [data-denied=true] small::after{content:'Запрещена';@apply block w-fit mt-1 px-2 rounded-full bg-orange-100 text-orange-900 font-sans}
+ #ssh-settings-effective[data-empty=true],#ssh-settings-status[data-error=true]{@apply pl-2 text-ink;border-inline-start:3px solid #e57a39}
+ @media (max-width:999px){
+  #ssh-settings{@apply w-screen h-dvh rounded-none}
+  #ssh-settings-layout{@apply flex flex-col p-2 overflow-auto}
+  #ssh-settings-layout>*{flex:none}
+  #ssh-settings-servers,#ssh-settings-access-list{max-height:16rem}
+  #ssh-settings>header,#ssh-settings>footer{@apply p-2}
+  #ssh-settings-status:not(:empty){@apply basis-full text-xs max-h-16 overflow-auto}
+ }
+}

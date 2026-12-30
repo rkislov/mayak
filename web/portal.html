@@ -344,6 +344,10 @@
     <h2 id="ssh-audit-title" class="text-xl font-semibold">Аудит SSH</h2>
     <p id="ssh-audit-mode" class="text-xs text-muted"></p>
    </div>
+   <button id="ssh-settings-open" class="choice bg-soft text-accent" aria-haspopup="dialog" aria-controls="ssh-settings" hidden>
+    <svg viewBox="0 0 24 24" class="size-4 fill-none stroke-current stroke-2" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
+    Настройки
+   </button>
    <button id="ssh-audit-refresh" class="choice text-accent">Обновить</button>
    <button id="ssh-audit-close" class="choice bg-soft text-accent" autofocus>Закрыть</button>
   </header>
@@ -353,7 +357,7 @@
     <div class="ad-roles" role="group" aria-label="Раздел аудита SSH">
      <button data-ssh-audit="sessions" aria-pressed="true">Сеансы</button>
      <button data-ssh-audit="alerts" aria-pressed="false">Тревоги <span id="ssh-audit-alerts"></span></button>
-     <button data-ssh-audit="reads" aria-pressed="false">Просмотры</button>
+     <button data-ssh-audit="reads" aria-pressed="false">Действия</button>
     </div>
     <input id="ssh-audit-search" type="search" class="ad-field" autocomplete="off" spellcheck="false" aria-label="Поиск по журналу SSH" placeholder="Пользователь, узел, IP">
     <div id="ssh-audit-list" class="overflow-auto min-h-0 grid gap-2 content-start"></div>
@@ -428,6 +432,103 @@
   <div class="mt-5 flex gap-2 justify-end">
    <button id="ssh-audit-back" class="choice" autofocus>Отмена</button>
    <button id="ssh-audit-apply" class="choice ad-primary">Завершить</button>
+  </div>
+ </dialog>
+ <dialog id="ssh-settings" class="tile m-auto text-ink backdrop:bg-black/50" aria-labelledby="ssh-settings-title">
+  <header class="flex flex-wrap gap-3 items-center p-4 sm:px-6">
+   <div class="mr-auto">
+    <h2 class="text-xl font-semibold tracking-tight" id="ssh-settings-title">Настройки аудита SSH</h2>
+    <p class="text-xs text-muted mt-1">Правила серверов и доступ к записям</p>
+   </div>
+   <button id="ssh-settings-close" class="choice bg-soft text-accent" autofocus>Закрыть</button>
+  </header>
+  <p id="ssh-settings-loading" class="flex-1 text-center p-8 text-sm text-muted" role="status">Загружаем настройки…</p>
+  <fieldset id="ssh-settings-layout" hidden>
+   <div id="ssh-settings-navigation" class="flex flex-col gap-3 min-w-0 min-h-0">
+    <section class="tile p-4">
+     <label class="relative flex items-center justify-between gap-2 text-sm font-semibold cursor-pointer">
+      Запись сеансов
+      <input id="ssh-settings-enabled" class="peer absolute inset-0 w-full h-full opacity-0 z-10 cursor-pointer disabled:cursor-not-allowed" type="checkbox" role="switch" aria-describedby="ssh-settings-requirement">
+      <span class="ad-toggle shrink-0 peer-checked:bg-accent peer-disabled:opacity-60 peer-focus-visible:outline-2 peer-focus-visible:outline-accent"></span>
+     </label>
+     <p id="ssh-settings-requirement" class="text-xs text-muted mt-2"></p>
+    </section>
+    <section class="tile p-4 flex flex-col gap-3 flex-1 min-h-0">
+     <div class="flex gap-2 items-center justify-between">
+      <h3 class="font-semibold">Серверы</h3>
+      <span class="ssh-setting-count" id="ssh-settings-server-count"></span>
+     </div>
+     <input id="ssh-settings-server-search" type="search" class="ad-field" placeholder="Узел или адрес" aria-label="Поиск сервера SSH" autocomplete="off" spellcheck="false">
+     <div id="ssh-settings-servers" class="grid overflow-auto min-h-0 gap-2 content-start"></div>
+    </section>
+   </div>
+   <section id="ssh-settings-editor" class="tile p-4 sm:p-5 overflow-auto min-w-0">
+    <p id="ssh-settings-empty" class="text-sm text-muted" hidden>Серверы SSH пока не настроены.</p>
+    <div id="ssh-settings-server" class="grid gap-4 min-w-0">
+     <header class="flex flex-wrap items-start gap-2">
+      <div class="flex-1 min-w-0">
+       <h3 id="ssh-settings-name" class="font-semibold text-lg break-words"></h3>
+       <p id="ssh-settings-target" class="font-mono text-xs text-muted mt-1 break-all"></p>
+      </div>
+      <span id="ssh-settings-active" class="ssh-setting-count"></span>
+     </header>
+     <fieldset class="min-w-0">
+      <legend class="text-sm font-semibold mb-2">Режим работы</legend>
+      <div class="ssh-setting-modes grid grid-cols-2 gap-1">
+       <label><input id="ssh-settings-interactive" type="radio" name="ssh-mode" value="interactive">Интерактивный</label>
+       <label><input id="ssh-settings-controlled" type="radio" name="ssh-mode" value="controlled">Строгий</label>
+      </div>
+      <p id="ssh-settings-description" class="text-xs text-muted mt-2"></p>
+     </fieldset>
+     <div id="ssh-settings-strict" class="grid gap-4">
+      <fieldset class="min-w-0">
+       <legend class="text-sm font-semibold mb-2">Разрешённые команды</legend>
+       <div id="ssh-settings-allow" class="grid gap-2 sm:grid-cols-2"></div>
+       <p id="ssh-settings-effective" class="text-xs text-muted mt-2"></p>
+      </fieldset>
+      <label class="grid gap-1.5">
+       <span class="text-sm font-semibold">Запрещённые команды</span>
+       <textarea id="ssh-settings-deny" class="ad-field font-mono resize-y" rows="2" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Например, sudo, rm"></textarea>
+       <span class="text-xs text-muted">Запрет действует даже для отмеченной команды. Укажите имена без аргументов через пробел, запятую или с новой строки.</span>
+      </label>
+     </div>
+     <label class="grid gap-1.5">
+      <span class="text-sm font-semibold">Тревоги по командам</span>
+      <textarea id="ssh-settings-alert" class="ad-field font-mono resize-y" rows="2" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Например, id, uname"></textarea>
+      <span class="text-xs text-muted">Укажите имена через пробел, запятую или с новой строки. Совпадение создаёт тревогу. Для блокировки команды нужен строгий режим.</span>
+     </label>
+    </div>
+   </section>
+   <section id="ssh-settings-access" class="tile flex flex-col min-h-0 min-w-0 gap-3 p-4">
+    <div class="flex gap-2 items-center justify-between">
+     <h3 class="font-semibold">Аудиторы</h3>
+     <span id="ssh-settings-reviewer-count" class="ssh-setting-count"></span>
+    </div>
+    <p class="text-xs text-muted">Аудиторы видят команды и записи всех серверов SSH, включая прежние сеансы. Просмотр не даёт права останавливать сеансы или менять настройки.</p>
+    <input id="ssh-settings-reviewer-search" type="search" class="ad-field" placeholder="Имя пользователя" aria-label="Поиск аудитора" autocomplete="off" spellcheck="false">
+    <div class="overflow-auto min-h-0" id="ssh-settings-access-list">
+     <div id="ssh-settings-obsolete" class="mb-3" hidden>
+      <h4 class="text-sm font-medium">Вне списка пользователей</h4>
+      <p class="text-xs text-muted mt-1 mb-2">Этих учётных записей больше нет среди кандидатов. Перед сохранением снимите отметки.</p>
+      <div id="ssh-settings-missing" class="grid gap-2"></div>
+     </div>
+     <div id="ssh-settings-reviewers" class="grid gap-2"></div>
+     <p id="ssh-settings-no-match" class="text-xs text-muted" hidden>Пользователи не найдены.</p>
+    </div>
+   </section>
+  </fieldset>
+  <footer class="flex flex-wrap items-center gap-2 p-3 sm:px-5">
+   <p id="ssh-settings-status" class="text-sm text-muted flex-1 min-w-0 break-words" role="status"></p>
+   <button id="ssh-settings-reload" class="choice text-accent">Обновить</button>
+   <button id="ssh-settings-save" class="choice ad-primary" disabled>Сохранить</button>
+  </footer>
+ </dialog>
+ <dialog id="ssh-settings-confirm" class="tile text-ink m-auto w-[min(94vw,500px)] p-6 backdrop:bg-black/50" aria-labelledby="ssh-settings-confirm-title">
+  <h2 class="text-lg font-semibold" id="ssh-settings-confirm-title"></h2>
+  <div id="ssh-settings-changes" class="grid gap-2 mt-3 text-sm max-h-[50dvh] overflow-auto break-words"></div>
+  <div class="flex flex-wrap gap-2 justify-end mt-5">
+   <button id="ssh-settings-back" class="choice" autofocus>Отмена</button>
+   <button id="ssh-settings-apply" class="choice ad-primary">Применить</button>
   </div>
  </dialog>
  <dialog id="db-audit" class="tile text-ink backdrop:bg-black/50 m-auto" aria-labelledby="audit-title">

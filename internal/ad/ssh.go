@@ -3,10 +3,13 @@ package ad
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log"
 	"net"
+	"slices"
 	"time"
 
 	"github.com/rkislov/mayak/internal/sshgate"
@@ -27,6 +30,9 @@ type SSHAdmission struct {
 
 type sshSession struct {
 	rec          *sshRecording
+	target       string
+	destination  destination
+	version      string
 	remote       string
 	menu         bool
 	visitor      Visitor
@@ -39,11 +45,66 @@ type sshSession struct {
 	listener     *net.TCPListener
 }
 
+// Admission and activation must agree about the policy of this destination.
+// Reviewer changes and unrelated servers never affect this version.
+type sshBinding struct {
+	recording bool
+	policy    sshgate.Policy
+	version   string
+}
+
+func (m *Manager) sshBinding(d destination) sshBinding {
+	recording, p := m.sshAccess(d)
+	if p.Mode == "" {
+		p.Mode = "interactive"
+	}
+	ordered := func(names []string) []string {
+		copy := append([]string(nil), names...)
+		slices.Sort(copy)
+		return copy
+	}
+	key := sshgate.Policy{Mode: p.Mode, Allow: ordered(p.Allow), Deny: ordered(p.Deny), Alert: ordered(p.Alert)}
+	raw, _ := json.Marshal(struct {
+		Recording bool
+		Policy    sshgate.Policy
+	}{recording, key})
+	digest := sha256.Sum256(raw)
+	return sshBinding{recording: recording, policy: p, version: hex.EncodeToString(digest[:])}
+}
+
+func (s *sshSession) bind(m *Manager, d destination) sshBinding {
+	binding := m.sshBinding(d)
+	s.target, s.destination, s.version = d.Target, d, binding.version
+	return binding
+}
+
+func (s *sshSession) policyCurrent(m *Manager) bool {
+	return s.version != "" && s.version == m.sshBinding(s.destination).version
+}
+
+// Called with b.mu held immediately after publishing the immutable settings.
+// All paths register here before any asynchronous work, including a potentially
+// slow agent request. Do not acquire the manager or recording mutex here.
+func (b *Broker) reconcileSSHPoliciesLocked() {
+	for key, s := range b.ssh {
+		if !s.policyCurrent(b.Directory) {
+			s.cancel()
+			if s.listener != nil {
+				s.listener.Close()
+			}
+			delete(b.ssh, key)
+		}
+	}
+}
+
 func (s *sshSession) current(m *Manager) (publication, bool) {
 	select {
 	case <-s.done:
 		return publication{}, false
 	default:
+	}
+	if s.instance != "" && !s.policyCurrent(m) {
+		return publication{}, false
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -67,6 +128,14 @@ func (s *sshSession) client() string {
 }
 
 func (b *Broker) IssueSSH(v Visitor, id string, done <-chan struct{}, native bool) (SSHAdmission, error) {
+	return b.IssueSSHWithPolicy(v, id, done, native, "")
+}
+
+var ErrSSHPolicyChanged = errors.New("настройки SSH изменились, обновите список подключений")
+
+// expected is the version shown in the portal's notice, "off" for metadata
+// only, or empty for API clients that predate conditional admissions.
+func (b *Broker) IssueSSHWithPolicy(v Visitor, id string, done <-chan struct{}, native bool, expected string) (SSHAdmission, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var empty SSHAdmission
@@ -78,6 +147,18 @@ func (b *Broker) IssueSSH(v Visitor, id string, done <-chan struct{}, native boo
 	if !ok || p.Auth == "agent" {
 		return empty, ErrHidden
 	}
+	d, err := b.Directory.cat.Publisher.destination(p.Spec)
+	if err != nil || !d.Control {
+		return empty, ErrHidden
+	}
+	binding := s.bind(b.Directory, d)
+	version := "off"
+	if binding.recording {
+		version = binding.version
+	}
+	if expected != "" && expected != version {
+		return empty, ErrSSHPolicyChanged
+	}
 	s.instance = p.Instance
 	cfg := b.Directory.cat.Publisher.SSH
 	if native && (cfg == nil || cfg.signer == nil || len(cfg.Ports) == 0) {
@@ -87,7 +168,7 @@ func (b *Broker) IssueSSH(v Visitor, id string, done <-chan struct{}, native boo
 		return empty, ErrCapacity
 	}
 	for _, other := range b.ssh {
-		if other.ctx.Err() == nil && other.visitor.ObjectID == v.ObjectID && other.id == id && (other.listener != nil) == native {
+		if !other.menu && other.ctx.Err() == nil && other.visitor.ObjectID == v.ObjectID && other.id == id && (other.listener != nil) == native {
 			return empty, ErrCapacity
 		}
 	}
@@ -258,7 +339,7 @@ func (b *Broker) WebSSH(ctx context.Context, v Visitor, id, token, remote string
 	bridge func(context.Context, *sshgate.Shell) error) (err error) {
 	b.mu.Lock()
 	s := b.ssh[token]
-	if s == nil || s.listener != nil || s.done != done || s.visitor != v || s.id != id || ctx.Err() != nil || !sshgate.ValidSize(cols, rows) {
+	if s == nil || s.menu || s.listener != nil || s.done != done || s.visitor != v || s.id != id || ctx.Err() != nil || !sshgate.ValidSize(cols, rows) {
 		b.mu.Unlock()
 		return ErrHidden
 	}

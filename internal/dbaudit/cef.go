@@ -37,7 +37,7 @@ func cef(e Event) string {
 		// Command events carry only metadata to the SIEM. Raw streams,
 		// resizes and any unrecognized event kinds stay in the journal.
 		switch e.Kind {
-		case "open", "login", "command", "denied", "exit", "close", "stop", "read", "incident":
+		case "open", "login", "command", "denied", "exit", "close", "stop", "read", "incident", "policy":
 		default:
 			return ""
 		}

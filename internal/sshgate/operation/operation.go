@@ -30,6 +30,16 @@ var programs = map[string]spec{
 	"date":   {"/usr/bin/date", []string{"-u", "-R", "-I", "-Is"}},
 }
 
+// Names returns a stable list for the policy editor.
+func Names() []string {
+	names := make([]string, 0, len(programs))
+	for name := range programs {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
 func Known(name string) bool { _, ok := programs[name]; return ok }
 
 func Usage(name string) string {

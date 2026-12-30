@@ -1,7 +1,6 @@
 package ad
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,11 +17,11 @@ import (
 	"github.com/rkislov/mayak/internal/sshgate"
 )
 
-// Full terminal capture is a deployment decision. With a legacy catalog only
-// connection metadata is recorded. An existing reviewer never grants itself
-// access through a request parameter, local grant or AD target membership.
+// A deployment can require full recording and restrict which administrators
+// may edit policies. A catalog without this section starts in metadata mode.
 type SSHAuditConfig struct {
 	Reviewers []string `json:"reviewers"`
+	Managers  []string `json:"managers,omitempty"`
 	sshgate.Policy
 }
 
@@ -32,7 +31,7 @@ func (p *Publisher) validateSSHAudit() error {
 		if len(cfg.Reviewers) == 0 {
 			return errors.New("укажите администраторов для просмотра записей в ssh_audit.reviewers")
 		}
-		for _, name := range cfg.Reviewers {
+		for _, name := range slices.Concat(cfg.Reviewers, cfg.Managers) {
 			if name == "" || !clean(name, 256) {
 				return errors.New("недопустимый аудитор SSH")
 			}
@@ -73,6 +72,15 @@ func (p *Publisher) sshPolicy(d destination) sshgate.Policy {
 }
 
 func (m *Manager) sshReviewer(admin string) bool {
+	if cfg := m.sshSettings.Load(); cfg != nil {
+		if !slices.Contains(cfg.Reviewers, admin) {
+			return false
+		}
+		if strings.HasPrefix(admin, "local:") {
+			return m.boundReviewer(admin, cfg.LocalIDs[admin])
+		}
+		return true
+	}
 	c := m.cat.Publisher.SSHAudit
 	return c != nil && slices.Contains(c.Reviewers, admin)
 }
@@ -91,15 +99,11 @@ type sshRecording struct {
 
 func (b *Broker) sshTarget(s *sshSession, p publication, d destination, cols, rows int) (sshgate.Target, error) {
 	m := b.Directory
-	policy := m.cat.Publisher.sshPolicy(d)
-	if policy.Mode == "" {
-		policy.Mode = "interactive"
+	binding := m.sshBinding(d)
+	if d.Target != s.target || p.Instance != s.instance || binding.version != s.version || s.ctx.Err() != nil {
+		return sshgate.Target{}, ErrHidden
 	}
-	raw, err := json.Marshal(policy)
-	if err != nil {
-		return sshgate.Target{}, err
-	}
-	digest := sha256.Sum256(raw)
+	policy := binding.policy
 	client := "web"
 	if s.menu {
 		client = "ssh"
@@ -112,20 +116,22 @@ func (b *Broker) sshTarget(s *sshSession, p publication, d destination, cols, ro
 	} else {
 		src = ""
 	}
-	s.rec = &sshRecording{store: m.sshAudit, full: m.cat.Publisher.SSHAudit != nil, start: time.Now(),
+	s.rec = &sshRecording{store: m.sshAudit, full: binding.recording, start: time.Now(),
 		base: dbaudit.Event{Session: auditID(), Connection: s.id, User: s.visitor.Principal,
 			Database: p.Name, Role: p.User, Protocol: "ssh", Client: client, Source: src,
-			Policy: policy.Mode + "-" + hex.EncodeToString(digest[:6])}}
+			Policy: policy.Mode + "-" + binding.version[:12]}}
 	open := dbaudit.Event{Kind: "open", Status: "connecting"}
 	if s.rec.full {
 		open.Data, _ = json.Marshal(map[string]any{"cols": cols, "rows": rows, "mode": policy.Mode, "target": p.Target, "auth": p.Auth})
 	}
-	if err = s.recordSSH(open); err != nil {
+	if err := s.recordSSH(open); err != nil {
 		return sshgate.Target{}, err
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.closed || s.ctx.Err() != nil {
+	// Opening the journal is deliberately outside b.mu. A changed policy
+	// during that I/O must prevent the credential or agent reaching the host.
+	if b.closed || s.ctx.Err() != nil || !s.policyCurrent(m) {
 		return sshgate.Target{}, ErrHidden
 	}
 	if b.sshActive == nil {
@@ -143,7 +149,7 @@ func (s *sshSession) recordSSH(e dbaudit.Event) error {
 	r := s.rec
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ended || r.failed || r.stopped && e.Kind != "close" {
+	if r.ended || r.failed || (r.stopped || s.ctx.Err() != nil) && e.Kind != "close" {
 		return ErrHidden
 	}
 	switch e.Kind {
@@ -166,6 +172,9 @@ func (s *sshSession) recordSSH(e dbaudit.Event) error {
 		s.cancel()
 		log.Printf("SSH · сбой обязательной записи, сеанс %s", e.Session)
 		return ErrSSHAudit
+	}
+	if e.Kind != "close" && e.Kind != "stop" && s.ctx.Err() != nil {
+		return ErrHidden
 	}
 	return nil
 }
@@ -241,6 +250,8 @@ func (b *Broker) finishSSH(s *sshSession, err error) {
 }
 
 type SSHAuditSummary struct {
+	Manage   bool            `json:"manage"`
+	CanStop  bool            `json:"canStop"`
 	Next     string          `json:"next,omitempty"`
 	Sessions []dbaudit.Event `json:"sessions"`
 	Alerts   []dbaudit.Event `json:"alerts"`

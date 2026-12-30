@@ -78,7 +78,7 @@ func main() {
 			log.Fatal(err)
 		}
 		sso.Directory = manager
-		broker := &ad.Broker{Directory: manager, TLS: ad.WebTLS{Cert: *cert, Key: *key, SPN: auth.SPN, Keytab: auth.Keytab}}
+		broker := &ad.Broker{Directory: manager, DomainAdmins: strings.Split(auth.Admins, ","), TLS: ad.WebTLS{Cert: *cert, Key: *key, SPN: auth.SPN, Keytab: auth.Keytab}}
 		defer broker.Close()
 		if err := broker.StartSSHMenu(ctx); err != nil {
 			log.Fatal(err)

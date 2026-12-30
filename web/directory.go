@@ -31,14 +31,16 @@ func WithDirectory(overview http.Handler, b *ad.Broker) http.Handler {
 			api.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path != "/ssh-audit.js" && r.URL.Path != "/db-audit.js" && r.URL.Path != "/connections.js" && r.URL.Path != "/directory.js" && r.URL.Path != "/users.js" && !strings.HasPrefix(r.URL.Path, "/api/") {
+		if r.URL.Path != "/ssh-settings.js" && r.URL.Path != "/ssh-audit.js" && r.URL.Path != "/db-audit.js" && r.URL.Path != "/connections.js" && r.URL.Path != "/directory.js" && r.URL.Path != "/users.js" && !strings.HasPrefix(r.URL.Path, "/api/") {
 			overview.ServeHTTP(w, r)
 			return
 		}
 		id, _ := webauth.Current(r)
 		localOnly := r.URL.Path == "/users.js" || strings.HasPrefix(r.URL.Path, "/api/users")
 		domainOnly := r.URL.Path == "/directory.js" || strings.HasPrefix(r.URL.Path, "/api/directory")
-		if !admin(r) || (localOnly && !id.Local) || (domainOnly && id.Local) {
+		sshRead := id.SSHAuditor && r.Method == "GET" && (r.URL.Path == "/ssh-audit.js" || r.URL.Path == "/api/ssh-audit" ||
+			strings.HasPrefix(r.URL.Path, "/api/ssh-audit/") && r.URL.Path != "/api/ssh-audit/settings")
+		if (!id.Admin && !sshRead) || (localOnly && !id.Local) || (domainOnly && id.Local) {
 			http.Error(w, "Нет доступа к настройкам", 403)
 			return
 		}
@@ -52,7 +54,7 @@ func directoryAPI(b *ad.Broker) http.Handler {
 		m = b.Directory
 	}
 	mux := http.NewServeMux()
-	for _, file := range []string{"directory.js", "portal.js", "connections.js", "users.js", "terminal.js", "database.js", "dbeaver.js", "db-audit.js", "ssh-audit.js", "ssh-menu.js", "xterm.min.js"} {
+	for _, file := range []string{"directory.js", "portal.js", "connections.js", "users.js", "terminal.js", "database.js", "dbeaver.js", "db-audit.js", "ssh-audit.js", "ssh-settings.js", "ssh-menu.js", "xterm.min.js"} {
 		mux.Handle("GET /"+file, http.FileServerFS(assets))
 	}
 	write := func(w http.ResponseWriter, data any) {

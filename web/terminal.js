@@ -141,10 +141,12 @@ const sshTerminal = (() => {
       const library = await import('/xterm.min.js');
       if (s.done) return;
       setup(s,library);
-      const response = await fetch(path,{method:'POST',cache:'no-store',redirect:'error',signal:s.controller.signal});
+      const response = await fetch(path,{method:'POST',cache:'no-store',redirect:'error',signal:s.controller.signal,
+        headers:{'X-Mayak-SSH-Policy':d.ssh_version || 'off'}});
       if (s.done) return;
       if (response.status === 401) return signedOut();
       if ([403,404].includes(response.status)) return finish(s,'Доступ к терминалу закрыт.');
+      if (response.status === 412) return finish(s,'Правила SSH изменились. Откройте подключение заново.');
       if ([409,429].includes(response.status)) return finish(s,'Нет свободных сеансов. Повторите попытку позднее.');
       if (!response.ok) throw new Error();
       const {token} = await response.json();

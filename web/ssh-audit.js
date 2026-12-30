@@ -1,14 +1,15 @@
 (() => {
   const el = key => document.getElementById('ssh-audit' + (key ? '-' + key : ''));
   const root = el(), open = el('open'), confirm = el('confirm'), screen = el('screen');
+  const settings = document.getElementById('ssh-settings-open');
   const api = '/api/ssh-audit', pageSize = 100;
   const put = (id,text) => { el(id).textContent = text; };
   const labels = {open:'Подключение',resize:'Размер терминала',output:'Вывод',command:'Команда',denied:'Отказ',
-    exit:'Выход',read:'Просмотр журнала',stop:'Завершение оператором',close:'Закрытие',login:'Вход',error:'Ошибка'};
+    exit:'Выход',read:'Просмотр журнала',policy:'Изменение настроек',stop:'Завершение оператором',close:'Закрытие',login:'Вход',error:'Ошибка'};
   const clients = {web:'Веб-терминал',native:'SSH-клиент',ssh:'Меню SSH'};
   const states = {ok:'Успешно',running:'Выполняется',error:'Ошибка',denied:'Запрещено',guessed:'Предположительно',
     allowed:'Разрешено',completed:'Выполнено',interrupted:'Прервано',stopped:'Остановлено',connecting:'Подключение',
-    active:'Активен',unknown:'Неизвестно'};
+    active:'Активен',pending:'Ожидает применения',unknown:'Неизвестно'};
   const dates = new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'medium'});
   const stamp = e => dates.format(new Date(e.at));
   const join = parts => parts.filter(Boolean).join(' · ');
@@ -16,13 +17,14 @@
   const target = e => [e.role,e.database].filter(Boolean).join('@');
   const warning = e => e.alert || e.kind === 'denied';
   const marker = e => e.kind !== 'input' && e.kind !== 'output';
-  const incomplete = e => e && e.kind !== 'close' && e.kind !== 'read' && !active.has(e.session);
+  const administrative = e => e.kind === 'read' || e.kind === 'policy';
+  const incomplete = e => e && e.kind !== 'close' && !administrative(e) && !active.has(e.session);
   const elapsed = ms => {
     const total = Math.floor(ms/1000);
     const two = n => String(n).padStart(2,'0');
     return (total>=3600 ? Math.floor(total/3600)+':' : '') + two(Math.floor(total/60)%60)+':'+two(total%60);
   };
-  let group = 'sessions', summary, selection, checking = false, disposed = false, nextCheck = 0;
+  let group = 'sessions', summary, selection, checking, disposed = false, nextCheck = 0;
   let active = new Set();
 
   function node(tag,text,classes = '') {
@@ -59,11 +61,11 @@
     const search = el('search').value.toLowerCase().trim();
     const box = el('list'), before = box.scrollTop;
     const fragment = document.createDocumentFragment();
-    const items = group === 'alerts' ? summary.alerts : (summary.sessions || []).filter(e => (e.kind === 'read') === (group === 'reads'));
+    const items = group === 'alerts' ? summary.alerts : (summary.sessions || []).filter(e => administrative(e) === (group === 'reads'));
     for (const e of items || []) {
       const running = active.has(e.session);
       const title = join([group === 'alerts' && (e.rule || 'Тревога'),e.user,target(e)]);
-      const state = e.kind === 'read' ? 'Просмотр' : running ? 'Активен' :
+      const state = administrative(e) ? action(e) : running ? 'Активен' :
         group === 'sessions' && incomplete(e) ? 'Запись прервана' : 'Завершён';
       const caption = join([state,clients[e.client],e.source,stamp(e)]);
       if (search && !join([title,caption,e.session,e.connection,e.message,e.rule,e.policy]).toLowerCase().includes(search)) continue;
@@ -74,7 +76,7 @@
       fragment.append(button);
     }
     if (!fragment.childNodes.length) fragment.append(node('p',search ? 'Ничего не найдено' :
-      ({sessions:'Нет сеансов',alerts:'Тревог нет',reads:'Просмотров пока нет'})[group],'text-sm p-3 text-muted'));
+      ({sessions:'Нет сеансов',alerts:'Тревог нет',reads:'Нет действий с журналом'})[group],'text-sm p-3 text-muted'));
     box.replaceChildren(fragment);
     box.scrollTop = before;
   }
@@ -111,15 +113,17 @@
   }
   async function refresh() {
     if (checking || disposed || document.hidden) return;
-    checking = true;
+    const check = checking = {controller:new AbortController()};
     try {
-      const data = await request('');
-      if (disposed || !root.isConnected) return;
+      const data = await request('',check);
+      if (checking !== check || disposed || !root.isConnected) return;
       const count = data.alerts?.length || 0;
       open.hidden = false;
       open.dataset.warning = String(count > 0);
       put('count','Тревоги · ' + count);
       if (!root.open) return;
+      settings.hidden = data.manage !== true;
+      if (settings.hidden) settings.dispatchEvent(new Event('accesslost'));
       put('alerts',count || '');
       put('mode',data.full ? 'Команды и записи терминала' : 'Только сведения о событиях');
       if (summary && !!summary.full !== !!data.full) {
@@ -131,6 +135,8 @@
       const wasActive = s && active.has(s.id);
       active = new Set(data.active || []);
       summary ??= {controller:new AbortController(),full:data.full,next:data.next};
+      summary.canStop = data.canStop !== false;
+      if (!summary.canStop) confirm.close();
       if (!summary.paged && !summary.next) summary.next = data.next;
       summary.sessions = merge(data.sessions,summary.sessions);
       summary.alerts = data.alerts;
@@ -143,13 +149,15 @@
         }
       }
     } catch {
-      if (!disposed) {
+      if (!disposed && checking === check) {
         put('count','Нет связи');
         if (root.open) put('status','Не удалось обновить журнал. Повторяем запрос…');
       }
     } finally {
-      checking = false;
-      nextCheck = Date.now() + (root.open ? 2500 : 8000);
+      if (checking === check) {
+        checking = null;
+        nextCheck = Date.now() + (root.open ? 2500 : 8000);
+      }
     }
   }
 
@@ -165,6 +173,7 @@
     confirm.close();
     el('apply').onclick = null;
     el('filter').value = '';
+    el('stop').hidden = true;
     el('stop').disabled = false;
     el('content').hidden = el('pages').hidden = el('player').hidden = true;
     el('empty').hidden = false;
@@ -236,7 +245,7 @@
       el('seek').max = s.duration;
       el('seek').disabled = !s.duration;
       if (first || added.some(marker)) timeline(s);
-      if (s.full && s.meta.kind !== 'read' && (s.output || active.has(s.id)) && !s.term && !s.failed) {
+      if (s.full && !administrative(s.meta) && (s.output || active.has(s.id)) && !s.term && !s.failed) {
         try {
           const library = await import('/xterm.min.js');
           if (selection !== s) return;
@@ -247,7 +256,8 @@
           s.observer.observe(el('viewport'));
         } catch { if (selection === s) failPlayer(s); }
       }
-      if (!s.failed) put('info',s.meta.kind === 'read' ? 'События доступа к журналу.' : !s.full ?
+      if (!s.failed) put('info',s.meta.kind === 'policy' ? 'История изменений настроек аудита SSH.' :
+        s.meta.kind === 'read' ? 'События доступа к журналу.' : !s.full ?
         'Запись терминала и текст команд доступны только с правом просмотра содержимого.' :
         !s.output ? 'Нет записанного вывода терминала.' : s.mode === 'controlled' ? 'Только просмотр. В сеансе доступны операции из утверждённого списка.' :
         'Только просмотр. Команды, определённые по выводу терминала, помечены как предположительные.');
@@ -410,7 +420,7 @@
   function controls(s) {
     const running = active.has(s.id);
     el('interrupted').hidden = !incomplete(s.events.at(-1));
-    el('stop').hidden = !running || s.meta.kind === 'read';
+    el('stop').hidden = !running || administrative(s.meta) || !summary?.canStop;
     el('live').hidden = !running;
     el('live').setAttribute('aria-pressed',String(!!s.live));
     put('live',s.live ? 'В эфире' : 'К эфиру');
@@ -459,7 +469,7 @@
   }
 
   async function stop(s) {
-    if (s !== selection || !active.has(s.id)) return;
+    if (s !== selection || !summary?.canStop || !active.has(s.id)) return;
     el('stop').disabled = true;
     try {
       await request('/'+encodeURIComponent(s.id)+'/stop',s,true);
@@ -470,15 +480,22 @@
       if (s === selection) put('status','Не удалось подтвердить завершение. Обновите журнал и проверьте сеанс.');
     } finally { if (s === selection) el('stop').disabled = false; }
   }
-  function close() {
+  function reset() {
+    checking?.controller.abort();
+    checking = null;
     clear();
-    root.close();
     el('search').value = '';
     el('list').replaceChildren();
     active.clear();
     el('more').hidden = true;
     summary?.controller.abort();
     summary = null;
+    settings.hidden = true;
+  }
+  function close() {
+    settings.dispatchEvent(new Event('accesslost'));
+    reset();
+    root.close();
   }
   function dispose() {
     if (disposed) return;
@@ -499,6 +516,15 @@
     list();
   };
   open.onclick = () => { root.showModal(); refresh(); };
+  settings.addEventListener('click',() => { if (selection) pause(selection); });
+  document.addEventListener('sshsettingssaved',() => {
+    if (disposed || !root.isConnected) return;
+    // Saving can remove the current reviewer's own access. Drop the
+    // recording and all in-flight requests before rechecking privileges.
+    reset();
+    nextCheck = 0;
+    refresh();
+  });
   el('more').onclick = more;
   el('smaller').onclick = () => zoom(-1);
   el('larger').onclick = () => zoom(1);
@@ -521,7 +547,7 @@
   };
   el('stop').onclick = () => {
     const s = selection;
-    if (!s || !active.has(s.id)) return;
+    if (!s || !summary?.canStop || !active.has(s.id)) return;
     put('confirm-text',join([s.meta.user,target(s.meta)]) + '. Подключение будет закрыто. Текущая операция может прерваться.');
     el('apply').onclick = () => { confirm.close(); stop(s); };
     confirm.showModal();

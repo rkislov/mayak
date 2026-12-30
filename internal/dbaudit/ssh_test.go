@@ -144,7 +144,7 @@ func TestSSHCEFAllowlist(t *testing.T) {
 			t.Fatalf("unexpected %s export", kind)
 		}
 	}
-	for _, kind := range []string{"open", "login", "command", "denied", "exit", "close", "stop", "read", "incident"} {
+	for _, kind := range []string{"open", "login", "command", "denied", "exit", "close", "stop", "read", "incident", "policy"} {
 		msg := cef(sshEvent(kind))
 		for _, field := range []string{
 			" - mayak - ssh-audit - CEF:0|Mayak|Mayak|1|ssh-" + kind + "|SSH " + kind + "|",

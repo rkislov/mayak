@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rkislov/mayak/internal/dbaudit"
@@ -122,6 +123,7 @@ type Manager struct {
 	box          cipher.AEAD
 	audit        *dbaudit.Store
 	sshAudit     *dbaudit.Store
+	sshSettings  atomic.Pointer[sshSettings]
 	publications map[string]publication
 	// Serialize LDAP and persistence, never block serving current decisions
 	// behind a slow network call. All published maps are immutable.
@@ -218,6 +220,9 @@ func newManager(c catalog, realm string) (*Manager, error) {
 		return nil, err
 	}
 	m.state.Settings = saved.Settings
+	if err := m.restoreSSHSettings(saved.SSHSettings); err != nil {
+		return nil, err
+	}
 	if err := m.openAudit(); err != nil {
 		return nil, err
 	}
@@ -358,7 +363,11 @@ func (m *Manager) commit(ctx context.Context, s Settings, desktops map[string]De
 		return err
 	}
 	s.Revision = rand.Text()
-	if err = m.persist(stored{s, pubs}); err != nil {
+	next := stored{Settings: s, Publications: pubs}
+	if policy := m.sshSettings.Load(); policy != nil {
+		next.SSHSettings = policy.sealed
+	}
+	if err = m.persist(next); err != nil {
 		return errors.New("не удалось сохранить настройки AD на сервере")
 	}
 	m.mu.Lock()

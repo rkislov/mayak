@@ -1,0 +1,122 @@
+package web
+
+import (
+	"bytes"
+	"crypto/rand"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/rkislov/mayak/internal/ad"
+	"github.com/rkislov/mayak/internal/localuser"
+	"github.com/rkislov/mayak/internal/sshgate"
+)
+
+const settingsPath = "/api/ssh-audit/settings"
+
+func sshSettingsPublisher() map[string]any {
+	return map[string]any{"destinations": []map[string]any{
+		{"protocol": "ssh", "target": "127.0.0.1:22", "control": true, "host_key": "SHA256:" + strings.Repeat("A", 43)},
+		{"protocol": "ssh", "target": "127.0.0.1:2222", "control": true, "host_key": "SHA256:" + strings.Repeat("B", 42) + "A"},
+	}}
+}
+
+func TestSSHAuditEditorAndObserver(t *testing.T) {
+	srv, request, login, admin, password := testPortal(t, sshSettingsPublisher(), rand.Text())
+	var users localuser.List
+	request(admin, "GET", "/api/users", nil, 200, &users)
+	request(admin, "PUT", "/api/users", localuser.Edit{Revision: users.Revision, Username: "reader", Password: password}, 200, nil)
+	reader := login("reader", password)
+	request(reader, "GET", settingsPath, nil, 403, nil)
+	request(reader, "GET", "/api/ssh-audit", nil, 403, nil)
+	request(reader, "PUT", settingsPath, struct{}{}, 403, nil)
+	request(admin, "GET", "/ssh-settings.js", nil, 200, nil)
+	var view ad.SSHSettingsView
+	request(admin, "GET", settingsPath, nil, 200, &view)
+	if view.Revision == "" || view.Enabled || view.Required || len(view.Servers) != 2 || len(view.Candidates) != 2 || len(view.Operations) != 4 {
+		t.Fatal("incorrect initial SSH settings")
+	}
+	on := true
+	change := ad.SSHSettingsEdit{Revision: view.Revision, Enabled: &on, Reviewers: []string{"local:reader"}, Servers: []ad.SSHServerPolicy{
+		{Target: view.Servers[0].Target, Policy: sshgate.Policy{Mode: "interactive", Allow: []string{}, Deny: []string{}, Alert: []string{"sudo"}}},
+		{Target: view.Servers[1].Target, Policy: sshgate.Policy{Mode: "controlled", Allow: []string{"id", "uname"}, Deny: []string{"uname"}, Alert: []string{}}},
+	}}
+	// Settings writes must use the authenticated HTTPS origin.
+	req, err := http.NewRequestWithContext(t.Context(), "PUT", srv.URL+settingsPath, strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "https://other.invalid")
+	res, err := admin.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 403 {
+		t.Fatal("cross-origin write reached editor", res.StatusCode)
+	}
+	request(admin, "PUT", settingsPath, map[string]any{"revision": view.Revision, "host_key": "ignored"}, 400, nil)
+	for _, name := range []string{"unknown", "local:missing", "reader"} {
+		bad := change
+		bad.Reviewers = []string{name}
+		request(admin, "PUT", settingsPath, bad, 422, nil)
+	}
+	request(admin, "PUT", settingsPath, change, 200, &view)
+	if !view.Enabled || view.Servers[1].Mode != "controlled" || len(view.Servers[1].Deny) != 1 || view.Servers[1].Deny[0] != "uname" || view.Revision == change.Revision {
+		t.Fatal("server policy not updated")
+	}
+	request(admin, "PUT", settingsPath, change, 409, nil)
+
+	// A live local login gains and loses only the read-only SSH permission.
+	var summary ad.SSHAuditSummary
+	request(reader, "GET", "/api/ssh-audit", nil, 200, &summary)
+	if !summary.Full || summary.Manage || summary.CanStop || len(summary.Sessions) != 1 || summary.Sessions[0].Kind != "policy" {
+		t.Fatal("incorrect observer rights or missing policy history")
+	}
+	history := "/api/ssh-audit/" + summary.Sessions[0].Session
+	request(reader, "GET", history, nil, 200, nil)
+	request(reader, "POST", history+"/stop", struct{}{}, 403, nil)
+	for _, path := range []string{settingsPath, "/ssh-settings.js", "/api/users", "/api/connections", "/api/db-audit", "/db-audit.js"} {
+		request(reader, "GET", path, nil, 403, nil)
+	}
+	request(reader, "PUT", settingsPath, change, 403, nil)
+	request(reader, "GET", "/ssh-audit.js", nil, 200, nil)
+	var cards []ad.Card
+	request(reader, "GET", "/api/desktops", nil, 200, &cards)
+	if len(cards) != 0 {
+		t.Fatal("observation granted a terminal")
+	}
+	page, err := reader.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(page.Body)
+	page.Body.Close()
+	if err != nil || !bytes.Contains(body, []byte(`src="/ssh-audit.js"`)) || bytes.Contains(body, []byte(`src="/ssh-settings.js"`)) || bytes.Contains(body, []byte(`src="/db-audit.js"`)) {
+		t.Fatal("incorrect scripts for read-only observer")
+	}
+	request(admin, "GET", "/api/ssh-audit", nil, 200, &summary)
+	if summary.Full || !summary.Manage || !summary.CanStop {
+		t.Fatal("management rights granted terminal contents")
+	}
+	change.Revision, change.Reviewers = view.Revision, []string{"local:admin"}
+	request(admin, "PUT", settingsPath, change, 200, &view)
+	request(reader, "GET", "/api/ssh-audit", nil, 403, nil)
+	request(reader, "GET", history, nil, 403, nil)
+	request(reader, "GET", "/ssh-audit.js", nil, 403, nil)
+}
+
+func TestSSHDeploymentLimitsEditors(t *testing.T) {
+	pub := sshSettingsPublisher()
+	pub["ssh_audit"] = map[string]any{"managers": []string{"local:security"}, "reviewers": []string{"local:admin"}}
+	_, request, _, admin, _ := testPortal(t, pub, rand.Text())
+	request(admin, "GET", settingsPath, nil, 403, nil)
+	request(admin, "PUT", settingsPath, struct{}{}, 403, nil)
+	var summary ad.SSHAuditSummary
+	request(admin, "GET", "/api/ssh-audit", nil, 200, &summary)
+	if !summary.Full || summary.Manage || !summary.CanStop {
+		t.Fatal("policy manager and reviewer roles not separated")
+	}
+}

@@ -249,7 +249,7 @@ func TestSSHPublicationViewerPorts(t *testing.T) {
 	pub := m.publications[shell.Key()]
 	pub.Port = 9445
 	m.publications[shell.Key()] = pub
-	if err := m.persist(stored{m.State().Settings, m.publications}); err != nil {
+	if err := m.persist(stored{Settings: m.State().Settings, Publications: m.publications}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := newManager(m.cat, realm); err == nil {

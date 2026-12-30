@@ -20,7 +20,7 @@
       if (!sshNotice.open) return;
       sshNotice.close();
       const current = entries.find(item => item.id === d.id && item.protocol === 'ssh' &&
-        item.control && item.recording && item.controlled === d.controlled && !item.agent &&
+        item.control && item.recording && item.ssh_version === d.ssh_version && item.controlled === d.controlled && !item.agent &&
         (native ? item.native : item.available));
       if (!current) {
         el('launch-error').textContent = 'Условия доступа изменились. Проверьте подключение и повторите попытку.';
@@ -173,7 +173,7 @@
     clearGrant();
     const ssh = d.protocol === 'ssh';
     const db = isDatabase(d.protocol);
-    const current = grant = {id:d.id,protocol:d.protocol,control:d.control,controller:new AbortController()};
+    const current = grant = {id:d.id,protocol:d.protocol,control:d.control,sshVersion:d.ssh_version,controller:new AbortController()};
     el('native-title').textContent = d.name;
     el('native-protocol').textContent = db ? protocolName(d.protocol) + ' · ' + databaseAccess(d.control) : ssh ? 'SSH · OpenSSH' : 'Microsoft RDP';
     dialog.querySelector('use').setAttribute('href',protocolIcon(d.protocol));
@@ -185,11 +185,13 @@
     try {
       const res = await fetch('/api/desktops/' + d.id + (db ? '/db/native' : ssh ? '/ssh/native' : '/native'),{
         method:'POST', cache:'no-store', redirect:'error',
+        headers:ssh ? {'X-Mayak-SSH-Policy':d.ssh_version || 'off'} : {},
         signal:AbortSignal.any([current.controller.signal,AbortSignal.timeout(30000)])
       });
       if (current !== grant || !dialog.open) return;
       if (res.status === 401) {closeNative();return signedOut();}
       if (res.status === 403 || res.status === 404) return clearGrant('Подключение недоступно. Проверьте права доступа.');
+      if (res.status === 412) return clearGrant('Правила SSH изменились. Закройте окно и откройте подключение заново.');
       if (res.status === 409 || res.status === 429) return clearGrant('Все подключения заняты. Повторите попытку позднее.');
       if (!res.ok) throw new Error();
       const data = await res.json();
@@ -322,7 +324,7 @@
       if (!res.ok) throw new Error();
       const list = await res.json();
       if (opening || !el('portal')) return;
-      if (grant && !list.some(d => d.id === grant.id && d.protocol === grant.protocol && d.native && d.control === grant.control)) {
+      if (grant && !list.some(d => d.id === grant.id && d.protocol === grant.protocol && d.native && d.control === grant.control && d.ssh_version === grant.sshVersion)) {
         clearGrant('Права изменились. Закройте окно и проверьте список подключений.');
       }
       sshTerminal.sync(list);
@@ -358,5 +360,6 @@
     closeNative();
     el('desktops')?.replaceChildren();
   });
+  document.addEventListener('sshsettingssaved',refresh);
   setInterval(refresh,5000);
 })();

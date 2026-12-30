@@ -71,7 +71,7 @@ func (m *Manager) openAudit() error {
 	if err != nil {
 		return err
 	}
-	if p.SSHAudit != nil || slices.ContainsFunc(p.Destinations, func(d destination) bool { return d.Protocol == "ssh" }) {
+	if p.SSHAudit != nil || m.sshSettings.Load() != nil || slices.ContainsFunc(p.Destinations, func(d destination) bool { return d.Protocol == "ssh" }) {
 		m.sshAudit, err = dbaudit.OpenSSH(m.cat.StateDir, m.box, cfg.Syslog)
 		if err != nil {
 			m.audit.Close()

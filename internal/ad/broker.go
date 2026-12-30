@@ -19,19 +19,20 @@ type WebTLS struct {
 }
 
 type Broker struct {
-	Directory *Manager
-	TLS       WebTLS
-	mu        sync.Mutex
-	running   map[int]*process
-	closed    bool
-	native    map[int]*nativeSession
-	nativeWG  sync.WaitGroup
-	ssh       map[string]*sshSession
-	sshWG     sync.WaitGroup
-	sshActive map[string]*sshSession
-	stopMenu  context.CancelFunc
-	db        map[string]*dbSession
-	dbWG      sync.WaitGroup
+	Directory    *Manager
+	DomainAdmins []string
+	TLS          WebTLS
+	mu           sync.Mutex
+	running      map[int]*process
+	closed       bool
+	native       map[int]*nativeSession
+	nativeWG     sync.WaitGroup
+	ssh          map[string]*sshSession
+	sshWG        sync.WaitGroup
+	sshActive    map[string]*sshSession
+	stopMenu     context.CancelFunc
+	db           map[string]*dbSession
+	dbWG         sync.WaitGroup
 }
 
 type process struct {

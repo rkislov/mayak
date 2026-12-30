@@ -2,6 +2,7 @@ package ad
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -152,15 +153,17 @@ func (b *Broker) menu(ctx context.Context, v Visitor, t *sshgate.Terminal, remot
 	w, h := t.Size()
 	console.SetSize(w, h)
 	fmt.Fprintln(console, "Маяк · только разрешённые подключения. SQL и результаты могут записываться.")
-	if b.Directory.cat.Publisher.SSHAudit != nil {
-		fmt.Fprintln(console, "Маяк записывает команды и вывод SSH. Назначенные аудиторы могут наблюдать за сеансом.")
-	}
+	notified := false
 	for {
 		cards, _ := b.Directory.Cards(v)
 		var entries []Card
 		for _, c := range cards {
 			if !LocalProtocol(c.Protocol) || !c.Available {
 				continue
+			}
+			if c.Protocol == "ssh" && c.Recording && !notified {
+				fmt.Fprintln(console, "Маяк записывает команды и вывод SSH. Назначенные аудиторы могут наблюдать за сеансом.")
+				notified = true
 			}
 			entries = append(entries, c)
 			detail := "терминал"
@@ -201,10 +204,45 @@ func (b *Broker) menu(ctx context.Context, v Visitor, t *sshgate.Terminal, remot
 				fmt.Fprintln(console, "Нужен вход по ключу с ssh -A.")
 				continue
 			}
-			return b.menuHost(ctx, v, t, card, remote)
+			err := b.menuHost(ctx, v, t, card, remote)
+			if errors.Is(err, ErrSSHPolicyChanged) {
+				fmt.Fprintln(console, "Настройки SSH изменились. Проверьте режим и выберите подключение заново.")
+				notified = false
+				continue
+			}
+			return err
 		}
 		return b.menuDB(ctx, v, t, card, console)
 	}
+}
+
+// Unlike a web admission, the menu selection is consumed immediately. Track
+// it before asking the client for a signer so a change and subsequent rollback
+// during that handshake cannot revive the old selection.
+func (b *Broker) registerMenuSSH(s *sshSession, c Card) (publication, string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p, ok := s.current(b.Directory)
+	if !ok || b.closed || s.ctx.Err() != nil || c.Agent != (p.Auth == "agent") {
+		return publication{}, "", ErrHidden
+	}
+	d, err := b.Directory.cat.Publisher.destination(p.Spec)
+	if err != nil || !d.Control {
+		return publication{}, "", ErrHidden
+	}
+	binding := s.bind(b.Directory, d)
+	if c.Recording != binding.recording || c.Controlled != (binding.policy.Mode == "controlled") ||
+		binding.recording && c.SSHVersion != binding.version {
+		return publication{}, "", ErrSSHPolicyChanged
+	}
+	s.instance = p.Instance
+	close(s.activated)
+	key := "menu/" + rand.Text()
+	if b.ssh == nil {
+		b.ssh = make(map[string]*sshSession)
+	}
+	b.ssh[key] = s
+	return p, key, nil
 }
 
 func (b *Broker) menuHost(ctx context.Context, v Visitor, t *sshgate.Terminal, c Card, remote string) (result error) {
@@ -212,15 +250,18 @@ func (b *Broker) menuHost(ctx context.Context, v Visitor, t *sshgate.Terminal, c
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	defer s.cancel()
 	defer func() { b.endSSH(s, result) }()
-	p, ok := s.current(b.Directory)
-	if !ok || c.Agent != (p.Auth == "agent") {
-		return ErrHidden
+	p, key, err := b.registerMenuSSH(s, c)
+	if err != nil {
+		return err
 	}
-	s.instance = p.Instance
-	dst, err := b.Directory.cat.Publisher.destination(p.Spec)
-	if err != nil || !dst.Control {
-		return ErrHidden
-	}
+	defer func() {
+		b.mu.Lock()
+		delete(b.ssh, key)
+		b.mu.Unlock()
+	}()
+	stop := context.AfterFunc(s.ctx, func() { t.Close() })
+	defer stop()
+	dst := s.destination
 	w, h := t.Size()
 	var shell *sshgate.Shell
 	if c.Agent {
@@ -249,7 +290,7 @@ func (b *Broker) menuHost(ctx context.Context, v Visitor, t *sshgate.Terminal, c
 		}
 	}
 	defer shell.Close()
-	if _, ok := s.current(b.Directory); !ok {
+	if _, ok := s.current(b.Directory); !ok || s.ctx.Err() != nil {
 		return ErrHidden
 	}
 	log.Printf("SSH · переход %q, подключение %s, личный ключ %t", v.Principal, c.ID, c.Agent)

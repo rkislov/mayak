@@ -15,15 +15,16 @@ import (
 )
 
 type Identity struct {
-	Local     bool
-	Principal string
-	Visitor   ad.Visitor
-	Operator  bool
-	Admin     bool
-	Managed   bool
-	ObjectID  string
-	Synced    time.Time
-	done      <-chan struct{}
+	Local      bool
+	Principal  string
+	Visitor    ad.Visitor
+	Operator   bool
+	Admin      bool
+	SSHAuditor bool
+	Managed    bool
+	ObjectID   string
+	Synced     time.Time
+	done       <-chan struct{}
 }
 
 // Done closes on revocation, logout or expiry, independently of HTTP requests.
@@ -256,6 +257,9 @@ func (s *Service) Protect(next http.Handler) http.Handler {
 		id := v.user
 		id.Synced = s.synced
 		s.mu.Unlock()
+		if s.Directory != nil && !id.Admin && id.Local {
+			id.SSHAuditor = s.Directory.SSHObserver(id.Visitor)
+		}
 		ctx, cancel := context.WithCancel(context.WithValue(r.Context(), identityKey{}, id))
 		defer cancel()
 		stop := context.AfterFunc(v.ctx, cancel)

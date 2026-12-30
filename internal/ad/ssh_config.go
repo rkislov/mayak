@@ -62,6 +62,5 @@ func (m *Manager) SSHMenuInfo(v Visitor) map[string]any {
 	if !ok || cfg.MenuPort == 0 || cfg.signer == nil || u.PublicKey == "" && !cfg.MenuPassword {
 		return nil
 	}
-	a := m.cat.Publisher.SSHAudit
-	return map[string]any{"recording": a != nil, "host": cfg.Host, "port": cfg.MenuPort, "user": u.Username, "agent": u.PublicKey != "", "fingerprint": ssh.FingerprintSHA256(cfg.signer.PublicKey())}
+	return map[string]any{"recording": m.sshRecordingEnabled(), "host": cfg.Host, "port": cfg.MenuPort, "user": u.Username, "agent": u.PublicKey != "", "fingerprint": ssh.FingerprintSHA256(cfg.signer.PublicKey())}
 }

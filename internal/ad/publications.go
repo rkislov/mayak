@@ -69,6 +69,7 @@ type Edit struct {
 // These types are only used on disk. The browser never receives ciphertext.
 type stored struct {
 	Settings
+	SSHSettings  []byte                 `json:"ssh_settings,omitempty"`
 	Publications map[string]publication `json:"publications,omitempty"`
 }
 
@@ -422,6 +423,7 @@ type Visitor struct {
 	ObjectID      string
 }
 type Card struct {
+	SSHVersion string `json:"ssh_version,omitempty"`
 	Recording  bool   `json:"recording,omitempty"`
 	Controlled bool   `json:"controlled,omitempty"`
 	DBeaver    bool   `json:"dbeaver,omitempty"`
@@ -488,13 +490,20 @@ func (m *Manager) Cards(v Visitor) ([]Card, string) {
 		native := published && !agent && (d.Protocol == "rdp" && p.Native != nil || d.Protocol == "ssh" && p.SSH != nil && len(p.SSH.Ports) > 0 || isDB(d.Protocol) && p.DB != nil)
 		available := d.Port != 0 || LocalProtocol(d.Protocol) && published
 		desktop := published && isDB(d.Protocol) && p.DBeaver != nil && m.video != nil
-		recording, controlled := false, false
-		if published && d.Protocol == "ssh" && p.SSHAudit != nil {
-			recording = true
-			dst, _ := p.destination(m.publications[k].Spec)
-			controlled = p.sshPolicy(dst).Mode == "controlled"
+		card := Card{DBeaver: desktop, Agent: agent, ID: cardID(k), Database: d.Database, Name: d.Name, Protocol: d.Protocol, Control: g.Operator, Available: available, Native: native}
+		if published && d.Protocol == "ssh" {
+			dst, err := p.destination(m.publications[k].Spec)
+			if err != nil {
+				return
+			}
+			binding := m.sshBinding(dst)
+			card.Recording = binding.recording
+			card.Controlled = binding.policy.Mode == "controlled"
+			if binding.recording {
+				card.SSHVersion = binding.version
+			}
 		}
-		cards = append(cards, Card{Recording: recording, Controlled: controlled, DBeaver: desktop, Agent: agent, ID: cardID(k), Database: d.Database, Name: d.Name, Protocol: d.Protocol, Control: g.Operator, Available: available, Native: native})
+		cards = append(cards, card)
 	})
 	slices.SortFunc(cards, func(a, b Card) int { return strings.Compare(a.Name, b.Name) })
 	return cards, id
