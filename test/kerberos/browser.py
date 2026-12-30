@@ -11,6 +11,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("url")
 parser.add_argument("principal")
 parser.add_argument("role", choices=["overview", "view", "control"])
+parser.add_argument("--ad", action="store_true", help="Check AD group sync and role in account tile")
 args = parser.parse_args()
 target = urllib.parse.urlsplit(args.url)
 assert target.scheme == 'https' and target.hostname and not target.username
@@ -65,6 +66,11 @@ try:
     wait_for("!!document.querySelector('#principal')")
     assert js("return document.querySelector('#principal').textContent") == args.principal
     assert js("return !document.cookie.includes('__Host-mayak-')")
+    if args.ad:
+        assert js("return !!Date.parse(document.querySelector('#ad-sync')?.dateTime)")
+        role = 'Управление' if args.role == 'control' else 'Просмотр'
+        assert role in js("return document.querySelector('#account').innerText")
+        assert js("return fetch('/session').then(r=>r.status)") == 200
     for width in (390, 1360):
         call(session + "/window/rect", {"width": width, "height": 900})
         assert js("return document.documentElement.scrollWidth <= innerWidth")

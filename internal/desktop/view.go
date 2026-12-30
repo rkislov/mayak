@@ -97,6 +97,7 @@ func (s *Screen) authorized() func(http.ResponseWriter, *http.Request, bool) {
 		w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary=mayak")
 		tick := time.NewTicker(100 * time.Millisecond)
 		defer tick.Stop()
+		id, _ := webauth.Current(r)
 		var prev *[]byte
 		var last time.Time
 		for {
@@ -104,6 +105,9 @@ func (s *Screen) authorized() func(http.ResponseWriter, *http.Request, bool) {
 			case <-r.Context().Done():
 				return
 			case now := <-tick.C:
+				if revoked(id.Done()) {
+					return
+				}
 				next := s.latest.Load()
 				if next == nil || (next == prev && now.Sub(last) < time.Second) {
 					continue

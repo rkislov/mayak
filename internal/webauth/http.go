@@ -9,11 +9,27 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rkislov/mayak/internal/ad"
 )
 
 type Identity struct {
 	Principal string
 	Operator  bool
+	ObjectID  string
+	Synced    time.Time
+	done      <-chan struct{}
+}
+
+// Done closes on revocation, logout or expiry, independently of HTTP requests.
+func (i Identity) Done() <-chan struct{} { return i.done }
+
+func (i Identity) Profile() string {
+	if i.ObjectID == "" {
+		return i.Principal
+	}
+	_, realm, _ := strings.Cut(i.Principal, "@")
+	return i.ObjectID + "@" + realm
 }
 
 type identityKey struct{}
@@ -24,18 +40,22 @@ func Current(r *http.Request) (Identity, bool) {
 }
 
 type session struct {
-	user   Identity
-	ctx    context.Context
-	cancel context.CancelFunc
+	user    Identity
+	ctx     context.Context
+	cancel  context.CancelFunc
+	expires time.Time
 }
 
 type Service struct {
-	Host     string
-	roles    map[string]bool
-	accept   acceptFunc
-	cookie   string
-	mu       sync.Mutex
-	sessions map[string]*session
+	Host        string
+	roles       map[string]bool
+	grants      map[string]ad.Grant
+	synced      time.Time
+	unavailable bool
+	accept      acceptFunc
+	cookie      string
+	mu          sync.Mutex
+	sessions    map[string]*session
 }
 
 func (s *Service) lookup(key string) *session {
@@ -47,15 +67,37 @@ func (s *Service) lookup(key string) *session {
 	return nil
 }
 
-func (s *Service) start(w http.ResponseWriter, id Identity, ttl time.Duration) *session {
+func (s *Service) start(w http.ResponseWriter, t ticket) *session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.unavailable {
+		http.Error(w, "Проверка прав AD временно недоступна", 503)
+		return nil
+	}
+	operator, allowed := s.roles[t.principal]
+	grant := ad.Grant{Operator: operator}
+	ttl := min(t.lifetime, 15*time.Minute)
+	if s.grants != nil {
+		grant, allowed = s.grants[t.principal]
+		// A reused logon name must not authorize a ticket issued before
+		// the current AD account existed. Both times have second precision.
+		allowed = allowed && t.authenticated.Unix() > 0 && t.authenticated.After(grant.Created)
+		if !grant.Expires.IsZero() {
+			ttl = min(ttl, time.Until(grant.Expires))
+		}
+	}
+	if !allowed || ttl <= 0 {
+		http.Error(w, "Доступ к интерфейсу не предоставлен", 403)
+		return nil
+	}
 	if len(s.sessions) >= 1024 {
+		http.Error(w, "Лимит сеансов исчерпан", 503)
 		return nil
 	}
 	token := rand.Text()
-	ctx, cancel := context.WithTimeout(context.Background(), min(ttl, 15*time.Minute))
-	v := &session{id, ctx, cancel}
+	ctx, cancel := context.WithTimeout(context.Background(), ttl)
+	id := Identity{Principal: t.principal, Operator: grant.Operator, ObjectID: grant.ID, done: ctx.Done()}
+	v := &session{user: id, ctx: ctx, cancel: cancel, expires: grant.Expires}
 	s.sessions[token] = v
 	context.AfterFunc(ctx, func() {
 		s.mu.Lock()
@@ -100,24 +142,15 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) *session {
 		challenge()
 		return nil
 	}
-	name, reply, ttl, err := s.accept(token)
-	if err != nil || ttl <= 0 || name == "" {
+	t, err := s.accept(token)
+	if err != nil || t.lifetime <= 0 || t.principal == "" {
 		challenge()
 		return nil
 	}
-	if len(reply) > 0 {
-		w.Header().Set("WWW-Authenticate", "Negotiate "+base64.StdEncoding.EncodeToString(reply))
+	if len(t.reply) > 0 {
+		w.Header().Set("WWW-Authenticate", "Negotiate "+base64.StdEncoding.EncodeToString(t.reply))
 	}
-	operator, ok := s.roles[name]
-	if !ok {
-		http.Error(w, "Доступ к интерфейсу не предоставлен", 403)
-		return nil
-	}
-	v := s.start(w, Identity{name, operator}, ttl)
-	if v == nil {
-		http.Error(w, "Лимит сеансов исчерпан", 503)
-	}
-	return v
+	return s.start(w, t)
 }
 
 func (s *Service) Protect(next http.Handler) http.Handler {
@@ -161,12 +194,21 @@ func (s *Service) Protect(next http.Handler) http.Handler {
 			}
 		}
 		// Terminate an open desktop stream on expiry or logout from another tab.
-		ctx, cancel := context.WithCancel(context.WithValue(r.Context(), identityKey{}, v.user))
+		s.mu.Lock()
+		id := v.user
+		id.Synced = s.synced
+		s.mu.Unlock()
+		ctx, cancel := context.WithCancel(context.WithValue(r.Context(), identityKey{}, id))
 		defer cancel()
 		stop := context.AfterFunc(v.ctx, cancel)
 		defer stop()
 		if v.ctx.Err() != nil {
 			w.WriteHeader(401)
+			return
+		}
+		if r.URL.Path == "/session" && r.Method == "GET" && id.ObjectID != "" {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			io.WriteString(w, id.Synced.Format(time.RFC3339))
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))

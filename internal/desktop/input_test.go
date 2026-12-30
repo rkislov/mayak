@@ -54,7 +54,7 @@ func TestRelease(t *testing.T) {
 				{Kind: "key", Code: 42, Down: true}, {Kind: "key", Code: 42, Down: true},
 				{Kind: "button", Code: 1, Down: true}, {Kind: "move", X: 99, Y: 32},
 			}}
-			if c.accept(b, now) != 204 {
+			if c.accept(b, now, nil) != 204 {
 				t.Fatal("acquire")
 			}
 			for range b.Events {
@@ -69,7 +69,7 @@ func TestRelease(t *testing.T) {
 			case "blur":
 				b.Events = nil
 				b.Release = true
-				if c.accept(b, now) != 204 {
+				if c.accept(b, now, nil) != 204 {
 					t.Fatal("release")
 				}
 			case "overflow":
@@ -78,12 +78,12 @@ func TestRelease(t *testing.T) {
 					b.Events[i] = Event{Kind: "move"}
 				}
 				for range 4 {
-					if c.accept(b, now) != 204 {
+					if c.accept(b, now, nil) != 204 {
 						t.Fatal("enqueue")
 					}
 					b.Seq++
 				}
-				if c.accept(b, now) != 429 {
+				if c.accept(b, now, nil) != 429 {
 					t.Fatal("not bounded")
 				}
 			}
@@ -97,9 +97,38 @@ func TestRelease(t *testing.T) {
 			if _, ok := c.Next(now); ok {
 				t.Fatal("extra release")
 			}
-			if c.accept(batch{Tab: fmt.Sprintf("%036d", 1), Seq: 1}, now) != 204 {
+			if c.accept(batch{Tab: fmt.Sprintf("%036d", 1), Seq: 1}, now, nil) != 204 {
 				t.Fatal("lease not cleared")
 			}
 		})
+	}
+}
+
+func TestRevokedSessionDropsQueuedInput(t *testing.T) {
+	var c Controller
+	now := time.Now()
+	done := make(chan struct{})
+	b := batch{Tab: strings.Repeat("x", 36), Seq: 1, Events: []Event{
+		{Kind: "key", Code: 42, Down: true}, {Kind: "button", Code: 1, Down: true},
+	}}
+	if c.accept(b, now, done) != 204 {
+		t.Fatal("acquire")
+	}
+	if e, ok := c.Next(now); !ok || !e.Down {
+		t.Fatal(e)
+	}
+	b.Seq++
+	if c.accept(b, now, make(chan struct{})) != 409 {
+		t.Fatal("different session took a live tab")
+	}
+	close(done)
+	if c.accept(b, now, done) != 401 {
+		t.Fatal("stale input accepted")
+	}
+	if e, ok := c.Next(now); !ok || e.Code != 42 || e.Down {
+		t.Fatal("missing release", e)
+	}
+	if _, ok := c.Next(now); ok {
+		t.Fatal("queued button sent after revocation")
 	}
 }

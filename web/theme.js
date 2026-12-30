@@ -1,6 +1,6 @@
 const localTheme = location.protocol === 'file:' || document.body.hasAttribute('data-local-theme');
 const principal = document.querySelector('#principal');
-const themeKey = principal ? 'mayak.theme.' + principal.textContent : 'mayak.theme';
+const themeKey = principal ? 'mayak.theme.' + principal.dataset.profile : 'mayak.theme';
 const themes = document.querySelectorAll('input[name="theme"]');
 const statusLine = document.querySelector('#theme-status');
 let pending = Promise.resolve();
@@ -27,13 +27,37 @@ for (const input of themes) {
   }
 }
 
+function signedOut() {
+  const panel = document.querySelector('#signed-out');
+  if (!panel) return;
+  document.title = 'Маяк · Выход';
+  document.body.replaceChildren(panel.content.cloneNode(true));
+}
+
+// An MJPEG stream may leave its last frame visible after the server closes it.
+const adSync = document.querySelector('#ad-sync');
+async function checkSession() {
+  if (!adSync.isConnected) return;
+  try {
+    const response = await fetch('/session', {signal: AbortSignal.timeout(5000)});
+    if (!response.ok) return signedOut();
+    const stamp = await response.text();
+    adSync.dateTime = stamp;
+    adSync.textContent = new Date(stamp).toLocaleTimeString('ru-RU');
+    adSync.title = new Date(stamp).toLocaleString('ru-RU');
+  } catch {
+    adSync.textContent = 'нет связи';
+  }
+  setTimeout(checkSession, 5000);
+}
+if (adSync) checkSession();
+
 document.querySelector('#account')?.addEventListener('submit', async event => {
   event.preventDefault();
   try {
     const response = await fetch('/logout', {method: 'POST'});
     if (!response.ok) throw new Error();
-    document.title = 'Маяк · Выход';
-    document.body.replaceChildren(document.querySelector('#signed-out').content.cloneNode(true));
+    signedOut();
   } catch {
     statusLine.textContent = 'Не удалось завершить сеанс. Повторите попытку.';
   }

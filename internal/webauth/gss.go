@@ -14,7 +14,7 @@ package webauth
 // KRB5_KTNAME or the initiator's cache in a process running FreeRDP.
 static int accept_http(char *principal, char *keytab, void *token, size_t length,
                        void *binding, size_t binding_len, gss_buffer_t client,
-                       gss_buffer_t reply, OM_uint32 *lifetime) {
+                       gss_buffer_t reply, OM_uint32 *lifetime, krb5_timestamp *authtime) {
     OM_uint32 major, minor, flags = 0;
     int success = 0;
     gss_name_t server = GSS_C_NO_NAME, peer = GSS_C_NO_NAME;
@@ -46,6 +46,9 @@ static int accept_http(char *principal, char *keytab, void *token, size_t length
     if (major != GSS_S_COMPLETE || !actual || !gss_oid_equal(actual, gss_mech_krb5) ||
         (flags & GSS_C_ANON_FLAG) || !peer)
         goto done;
+    // Group mode requires this value. Static principal lists do not.
+    if (gsskrb5_extract_authtime_from_sec_context(&minor, ctx, authtime) != GSS_S_COMPLETE)
+        *authtime = 0;
     success = gss_display_name(&minor, peer, client, NULL) == GSS_S_COMPLETE;
 done:
     if (peer) gss_release_name(&minor, &peer);
@@ -89,7 +92,7 @@ func endpoint(cert *x509.Certificate) []byte {
 
 func newAcceptor(spn, keytab string, cert *x509.Certificate) (acceptFunc, error) {
 	cb := endpoint(cert)
-	accept := func(token []byte) (string, []byte, time.Duration, error) {
+	accept := func(token []byte) (ticket, error) {
 		name, file := C.CString(spn), C.CString("FILE:"+keytab)
 		defer C.free(unsafe.Pointer(name))
 		defer C.free(unsafe.Pointer(file))
@@ -97,13 +100,19 @@ func newAcceptor(spn, keytab string, cert *x509.Certificate) (acceptFunc, error)
 		defer C.release_http(&client)
 		defer C.release_http(&reply)
 		var ttl C.OM_uint32
+		var authTime C.krb5_timestamp
 		if C.accept_http(name, file, unsafe.Pointer(unsafe.SliceData(token)), C.size_t(len(token)),
-			unsafe.Pointer(&cb[0]), C.size_t(len(cb)), &client, &reply, &ttl) == 0 {
-			return "", nil, 0, errors.New("ошибка Kerberos GSSAPI")
+			unsafe.Pointer(&cb[0]), C.size_t(len(cb)), &client, &reply, &ttl, &authTime) == 0 {
+			return ticket{}, errors.New("ошибка Kerberos GSSAPI")
 		}
-		return C.GoStringN((*C.char)(client.value), C.int(client.length)), C.GoBytes(reply.value, C.int(reply.length)), time.Duration(ttl) * time.Second, nil
+		return ticket{
+			principal:     C.GoStringN((*C.char)(client.value), C.int(client.length)),
+			reply:         C.GoBytes(reply.value, C.int(reply.length)),
+			lifetime:      time.Duration(ttl) * time.Second,
+			authenticated: time.Unix(int64(authTime), 0),
+		}, nil
 	}
-	if _, _, _, err := accept(nil); err != nil {
+	if _, err := accept(nil); err != nil {
 		return nil, errors.New("не удалось открыть keytab для указанного HTTP SPN")
 	}
 	return accept, nil

@@ -115,7 +115,7 @@ bin/mayak-view -control -spice-mouse absolute -cert /run/mayak/web.pem \
 Из корня репозитория запустите следующие команды. Сеть нужна для получения базового образа и пакетов на этапе сборки. Во время проверки контейнер использует только loopback. Тестовые учётные записи, одноразовые сертификаты и ключи остаются в контейнере.
 
 ```sh
-docker build -t mayak-desktop-lab - < test/desktop/Dockerfile
+tar -cf - go.mod go.sum test/desktop/Dockerfile | docker build -f test/desktop/Dockerfile -t mayak-desktop-lab -
 docker run --rm --network none --add-host rdp.lab.test:127.0.0.1 -v "$PWD:/src:ro" mayak-desktop-lab
 ```
 

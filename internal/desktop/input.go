@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/rkislov/mayak/internal/webauth"
 )
 
 // Event uses PC set-1 scan codes (bit 8 denotes E0), SPICE button numbering,
@@ -53,6 +55,7 @@ type batch struct {
 type Controller struct {
 	mu      sync.Mutex
 	owner   string
+	done    <-chan struct{}
 	seq     uint64
 	expires time.Time
 	pending []Event
@@ -62,6 +65,7 @@ type Controller struct {
 
 func (c *Controller) reset() {
 	c.owner = ""
+	c.done = nil
 	c.seq = 0
 	c.pending = nil
 	for i := len(c.held) - 1; i >= 0; i-- {
@@ -74,7 +78,16 @@ func (c *Controller) reset() {
 	}
 }
 
-func (c *Controller) accept(b batch, now time.Time) int {
+func revoked(done <-chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *Controller) accept(b batch, now time.Time, done <-chan struct{}) int {
 	if len(b.Tab) != 36 || b.Seq == 0 || len(b.Events) > 64 || b.Release && len(b.Events) != 0 {
 		return 400
 	}
@@ -85,10 +98,13 @@ func (c *Controller) accept(b batch, now time.Time) int {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.owner != "" && !now.Before(c.expires) {
+	if c.owner != "" && (!now.Before(c.expires) || revoked(c.done)) {
 		c.reset()
 	}
-	if c.owner != "" && c.owner != b.Tab {
+	if revoked(done) {
+		return 401
+	}
+	if c.owner != "" && (c.owner != b.Tab || c.done != done) {
 		return 409
 	}
 	if b.Seq != c.seq+1 {
@@ -102,6 +118,7 @@ func (c *Controller) accept(b batch, now time.Time) int {
 		return 429
 	}
 	c.owner = b.Tab
+	c.done = done
 	c.seq = b.Seq
 	c.expires = now.Add(3 * time.Second)
 	c.pending = append(c.pending, b.Events...)
@@ -111,7 +128,7 @@ func (c *Controller) accept(b batch, now time.Time) int {
 func (c *Controller) Next(now time.Time) (Event, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.owner != "" && !now.Before(c.expires) {
+	if c.owner != "" && (!now.Before(c.expires) || revoked(c.done)) {
 		c.reset()
 	}
 	for len(c.pending) > 0 {
@@ -156,5 +173,6 @@ func (c *Controller) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	w.WriteHeader(c.accept(b, time.Now()))
+	id, _ := webauth.Current(r)
+	w.WriteHeader(c.accept(b, time.Now(), id.Done()))
 }

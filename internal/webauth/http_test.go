@@ -68,16 +68,16 @@ func TestPolicy(t *testing.T) {
 
 func service(ttl time.Duration) *Service {
 	return &Service{Host: host, roles: map[string]bool{user: false, "op@LAB.EXAMPLE": true}, sessions: make(map[string]*session), cookie: "__Host-mayak-9443",
-		accept: func(token []byte) (string, []byte, time.Duration, error) {
+		accept: func(token []byte) (ticket, error) {
 			switch string(token) {
 			case "a":
-				return user, []byte("rep"), ttl, nil
+				return ticket{user, time.Now(), ttl, []byte("rep")}, nil
 			case "b":
-				return "alice@OTHER.EXAMPLE", nil, ttl, nil
+				return ticket{"alice@OTHER.EXAMPLE", time.Now(), ttl, nil}, nil
 			case "c":
-				return "op@LAB.EXAMPLE", nil, ttl, nil
+				return ticket{"op@LAB.EXAMPLE", time.Now(), ttl, nil}, nil
 			}
-			return "", nil, 0, errors.New("bad ticket")
+			return ticket{}, errors.New("bad ticket")
 		}}
 }
 

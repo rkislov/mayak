@@ -45,7 +45,7 @@ func Preview(dir, profile string) http.Handler {
 		user := profile
 		base := dir
 		if id, ok := webauth.Current(r); ok {
-			user = id.Principal
+			user = id.Profile()
 			base = filepath.Join(dir, "kerberos")
 		}
 		return filepath.Join(base, fmt.Sprintf("%x.theme", sha256.Sum256([]byte(user))))

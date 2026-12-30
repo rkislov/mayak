@@ -13,12 +13,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/rkislov/mayak/internal/ad"
 )
 
 // Config is opt-in. A partial configuration must never select the legacy UI.
 type Config struct {
-	SPN, Keytab, Viewers, Operators string
-	requested                       bool
+	SPN, Keytab, Viewers, Operators, AD string
+	requested                           bool
 }
 
 func (c *Config) Flags(fs *flag.FlagSet, desktop bool) {
@@ -34,6 +36,7 @@ func (c *Config) Flags(fs *flag.FlagSet, desktop bool) {
 	}
 	add("web-spn", &c.SPN, "Имя службы HTTP/host.example.org@EXAMPLE.ORG")
 	add("web-keytab", &c.Keytab, "Путь к закрытому keytab службы HTTP")
+	add("web-ad", &c.AD, "JSON с настройками LDAPS и objectGUID групп безопасности AD")
 	add("web-viewers", &c.Viewers, "Имена user@REALM через запятую для доступа к интерфейсу")
 	if desktop {
 		add("web-operators", &c.Operators, "Имена user@REALM через запятую для управления с -control")
@@ -41,7 +44,7 @@ func (c *Config) Flags(fs *flag.FlagSet, desktop bool) {
 }
 
 func (c Config) Enabled() bool {
-	return c.requested || c.SPN != "" || c.Keytab != "" || c.Viewers != "" || c.Operators != ""
+	return c.requested || c.SPN != "" || c.Keytab != "" || c.Viewers != "" || c.Operators != "" || c.AD != ""
 }
 
 var dns = regexp.MustCompile(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
@@ -53,7 +56,10 @@ func (c Config) policy(port int, control bool) (string, map[string]bool, error) 
 	if !ok || !httpService || !dns.MatchString(host) || host != strings.ToLower(host) || len(host) > 253 || !dns.MatchString(realm) || realm != strings.ToUpper(realm) || len(realm) > 253 || port < 1 || port > 65535 {
 		return "", nil, errors.New("для SSO укажите -web-spn HTTP/host.example.org@EXAMPLE.ORG и корректный порт")
 	}
-	if (c.Operators != "") != control {
+	if c.AD != "" && (c.Operators != "" || c.Viewers != "") {
+		return "", nil, errors.New("укажите группы -web-ad или списки пользователей по отдельности")
+	}
+	if c.AD == "" && (c.Operators != "") != control {
 		return "", nil, errors.New("в режиме SSO параметры -control и -web-operators нужны вместе")
 	}
 	allowed := make(map[string]bool)
@@ -70,7 +76,7 @@ func (c Config) policy(port int, control bool) (string, map[string]bool, error) 
 			allowed[principal] = i == 1
 		}
 	}
-	if len(allowed) == 0 {
+	if len(allowed) == 0 && c.AD == "" {
 		return "", nil, errors.New("укажите разрешённых пользователей в -web-viewers или -web-operators")
 	}
 	if port != 443 {
@@ -79,7 +85,13 @@ func (c Config) policy(port int, control bool) (string, map[string]bool, error) 
 	return host, allowed, nil
 }
 
-type acceptFunc func([]byte) (principal string, response []byte, lifetime time.Duration, err error)
+type ticket struct {
+	principal     string
+	authenticated time.Time
+	lifetime      time.Duration
+	reply         []byte
+}
+type acceptFunc func([]byte) (ticket, error)
 
 func (c Config) Open(port int, control bool, pair tls.Certificate) (*Service, error) {
 	host, roles, err := c.policy(port, control)
@@ -98,5 +110,16 @@ func (c Config) Open(port int, control bool, pair tls.Certificate) (*Service, er
 	if err != nil {
 		return nil, err
 	}
-	return &Service{Host: host, roles: roles, accept: accept, cookie: fmt.Sprintf("__Host-mayak-%d", port), sessions: make(map[string]*session)}, nil
+	s := &Service{Host: host, roles: roles, accept: accept, cookie: fmt.Sprintf("__Host-mayak-%d", port), sessions: make(map[string]*session)}
+	if c.AD != "" {
+		_, realm, _ := strings.Cut(c.SPN, "@")
+		src, err := ad.Open(c.AD, realm, control)
+		if err != nil {
+			return nil, err
+		}
+		if err = s.watch(src); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
 }
