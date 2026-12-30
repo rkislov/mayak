@@ -33,7 +33,9 @@
 
 ## Поля события БД
 
-Заголовок [syslog RFC 5424](https://datatracker.ietf.org/doc/html/rfc5424#section-6) использует facility `local0`, имя приложения `mayak`, MSGID `db-audit` и время UTC. В поле сообщения находится [CEF:0](https://www.microfocus.com/documentation/arcsight/arcsight-smartconnectors-8.3/cef-implementation-standard/Content/CEF/Chapter%201%20What%20is%20CEF.htm) с префиксом `CEF:0|Mayak|Mayak|1|`. Идентификатор класса имеет вид `db-<тип>`. Экспортируются типы `open`, `close`, `query`, `reply`, `prepare`, `denied`, `client`, `read`, `stop`, `login`, `video`. Для управляемого DBeaver `db-video` сообщает о завершении записи или ошибке, `cn1` содержит длительность готового видео.
+Заголовок [syslog RFC 5424](https://datatracker.ietf.org/doc/html/rfc5424#section-6) использует facility `local0`, имя приложения `mayak`, MSGID `db-audit` и время UTC. В поле сообщения находится [CEF:0](https://www.microfocus.com/documentation/arcsight/arcsight-smartconnectors-8.3/cef-implementation-standard/Content/CEF/Chapter%201%20What%20is%20CEF.htm) с префиксом `CEF:0|Mayak|Mayak|1|`. Идентификатор класса имеет вид `db-<тип>`. Экспортируются типы `open`, `close`, `query`, `reply`, `prepare`, `denied`, `client`, `read`, `stop`, `login`, `video`, `policy`. Для управляемого DBeaver `db-video` сообщает о завершении записи или ошибке, `cn1` содержит длительность готового видео.
+
+Событие `db-policy` с `cs5=simulation` сообщает о завершённом сравнении SQL. В `suser` указан администратор, в `cs2` — идентификатор черновика. Сравнение может охватывать обе СУБД, поэтому поле `app` отсутствует. Состав групп, SQL, примеры и сводка расчёта остаются в «Маяке».
 
 | Поле CEF | Значение |
 | --- | --- |

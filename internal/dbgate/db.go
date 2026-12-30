@@ -240,6 +240,9 @@ func (s *dbSession) Query(ctx context.Context, text string, args ...any) (Result
 	if err != nil {
 		return r, err
 	}
+	if err := CheckAccess(q.tag, s.control, s.tx, false); err != nil {
+		return r, err
+	}
 	switch q.tag {
 	case "SHOW":
 		if s.my != nil {
@@ -248,20 +251,9 @@ func (s *dbSession) Query(ctx context.Context, text string, args ...any) (Result
 			q.text = "SELECT DISTINCT TABLE_NAME FROM information_schema.COLUMNS WHERE " + myReadable + " ORDER BY TABLE_NAME"
 		}
 	case "BEGIN":
-		if s.tx {
-			return r, errors.New("транзакция уже начата")
-		}
 		q.text = "START TRANSACTION READ ONLY"
 		if s.control {
 			q.text = "START TRANSACTION READ WRITE"
-		}
-	case "COMMIT", "ROLLBACK":
-		if !s.tx {
-			return r, errors.New("нет открытой транзакции")
-		}
-	default:
-		if q.writes() && !s.tx {
-			return r, errBeginRequired
 		}
 	}
 	r, err = s.run(ctx, q, args, values)
@@ -400,7 +392,7 @@ func (s *dbSession) postgres(ctx context.Context, q statement, args [][]byte) (R
 		addRow(&r, rr.Values(), &remaining)
 	}
 	tag, err := rr.Close()
-	if q.writes() {
+	if Writes(q.tag) {
 		r.Affected = tag.RowsAffected()
 	}
 	return r, err
@@ -410,7 +402,7 @@ func (s *dbSession) mysql(ctx context.Context, q statement, args []any) (Result,
 	var r Result
 	if q.tag != "SELECT" && q.tag != "SHOW" {
 		v, err := s.my.ExecContext(ctx, q.text, args...)
-		if err == nil && q.writes() {
+		if err == nil && Writes(q.tag) {
 			r.Affected, err = v.RowsAffected()
 		}
 		return r, err
@@ -485,7 +477,8 @@ func (s *dbSession) Tables(ctx context.Context) ([]Table, error) {
 		// information_schema.tables omits materialized views. Unlike that
 		// schema pg_class needs explicit privilege checks for the current role.
 		text = `SELECT n.nspname, c.relname,
-			CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized' ELSE 'table' END
+			CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized' ELSE 'table' END,
+			CASE WHEN pg_catalog.pg_table_is_visible(c.oid) THEN '1' ELSE '0' END
 			FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 			WHERE c.relkind IN ('r','p','f','v','m')
 			  AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
@@ -499,8 +492,8 @@ func (s *dbSession) Tables(ctx context.Context) ([]Table, error) {
 	}
 	tables := make([]Table, 0, len(result.Rows))
 	for _, row := range result.Rows {
-		if len(row) == 3 && row[0] != nil && row[1] != nil && row[2] != nil {
-			tables = append(tables, Table{Schema: *row[0], Name: *row[1], Kind: *row[2]})
+		if len(row) >= 3 && row[0] != nil && row[1] != nil && row[2] != nil {
+			tables = append(tables, Table{Schema: *row[0], Name: *row[1], Kind: *row[2], Shadowed: s.pg != nil && (len(row) != 4 || row[3] == nil || *row[3] != "1")})
 		}
 	}
 	return tables, nil

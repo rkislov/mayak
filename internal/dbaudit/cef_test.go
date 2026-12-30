@@ -21,7 +21,18 @@ func testEvent() Event {
 		Session: sessionA, Connection: sessionB, Kind: "denied", Status: "denied", Alert: true,
 		User: "local:operator", Protocol: "postgres", Role: "analyst", Database: "lab", Client: "web",
 		Rule: "sql-policy", SQL: "SELECT 'private-sql'", Message: "private-message",
-		Data: json.RawMessage(`{"params":["private-password"],"rows":["private-data"]}`),
+		SQLFacts: json.RawMessage(`{"groups":["private-group"]}`),
+		Data:     json.RawMessage(`{"params":["private-password"],"rows":["private-data"]}`),
+	}
+}
+
+func TestSQLSimulationCEF(t *testing.T) {
+	e := Event{Session: sessionA, Connection: sessionB, User: "local:admin", Kind: "policy", Status: "ok",
+		Client: "web", Rule: "simulation", Message: "private-summary"}
+	msg := cef(e)
+	if !strings.Contains(msg, "|db-policy|") || !strings.Contains(msg, "cs5=simulation") ||
+		!strings.Contains(msg, "suser=local:admin") || strings.Contains(msg, "private") {
+		t.Fatal("invalid simulation metadata")
 	}
 }
 

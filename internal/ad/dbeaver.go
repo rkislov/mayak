@@ -61,7 +61,7 @@ func (b *Broker) AuditVideo(admin, id string) (io.ReadSeekCloser, error) {
 	}
 	if err = m.inspectDB(admin, id, "Просмотр видео "); err != nil {
 		video.Close()
-		return nil, errAudit
+		return nil, ErrDBAudit
 	}
 	return video, nil
 }
@@ -85,7 +85,7 @@ func (c *checkedDB) Metadata(ctx context.Context, req dbgate.MetadataRequest) (d
 		}
 		data, err := json.Marshal(details)
 		if err != nil {
-			return errAudit
+			return ErrDBAudit
 		}
 		return c.s.record(dbaudit.Event{Channel: c.ch.number, Kind: "client", Status: "ok", Tx: c.ch.inTx.Load(),
 			Message: "Метаданные · " + catalogLabels[req.Kind], Data: data})

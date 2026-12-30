@@ -49,9 +49,19 @@ func (m *Manager) openAudit() error {
 			return errors.New("недопустимый аудитор БД")
 		}
 	}
+	if err := validateSQLRules(cfg.Deny); err != nil {
+		return err
+	}
+	if err := m.openVideo(); err != nil {
+		return err
+	}
+	return m.openJournals(cfg, p)
+}
+
+func validateSQLRules(rules []DenyRule) error {
 	names := map[string]bool{}
-	for i := range cfg.Deny {
-		r := &cfg.Deny[i]
+	for i := range rules {
+		r := &rules[i]
 		r.Operation = strings.ToUpper(r.Operation)
 		r.Object = strings.ToLower(r.Object)
 		schema, table, qualified := strings.Cut(r.Object, ".")
@@ -63,9 +73,10 @@ func (m *Manager) openAudit() error {
 		}
 		names[r.Name] = true
 	}
-	if err := m.openVideo(); err != nil {
-		return err
-	}
+	return nil
+}
+
+func (m *Manager) openJournals(cfg AuditConfig, p *Publisher) error {
 	var err error
 	m.audit, err = dbaudit.Open(m.cat.StateDir, m.box, cfg.Syslog)
 	if err != nil {
@@ -94,13 +105,22 @@ func (r DenyRule) matches(e dbaudit.Event, op, obj string) bool {
 	}
 	return obj == r.Object || strings.HasSuffix(obj, "."+r.Object)
 }
+func sqlDeny(rules []DenyRule, context dbaudit.Event, action dbgate.SQLAction) string {
+	for _, rule := range rules {
+		if rule.matches(context, action.Operation, action.Object) {
+			return rule.Name
+		}
+	}
+	return ""
+}
+
 func auditID() string {
 	var raw [16]byte
 	rand.Read(raw[:])
 	return hex.EncodeToString(raw[:])
 }
 
-var errAudit = errors.New("хранилище аудита БД недоступно")
+var ErrDBAudit = errors.New("хранилище аудита БД недоступно")
 
 func (s *dbSession) record(e dbaudit.Event) error {
 	s.recordMu.Lock()
@@ -111,12 +131,13 @@ func (s *dbSession) record(e dbaudit.Event) error {
 	if e.Kind == "close" {
 		s.ended = true
 	}
+	e.Policy = s.event.Policy
 	e.Session, e.Connection, e.User = s.event.Session, s.id, s.visitor.Principal
 	e.Protocol, e.Client, e.Role, e.Database = s.event.Protocol, s.client(), s.event.Role, s.event.Database
 	if s.manager.audit == nil || s.manager.audit.Append(e) != nil {
 		log.Printf("БД · сбой обязательной записи, сеанс %s", e.Session)
 		s.cancel()
-		return errAudit
+		return ErrDBAudit
 	}
 	return nil
 }
@@ -126,28 +147,28 @@ func (s *dbSession) command(stage, sql string, args ...any) error {
 }
 
 func (s *dbSession) commandOn(ch *dbChannel, stage, sql string, args ...any) error {
-	tag, obj, masked, ok := dbgate.Inspect(s.event.Protocol, sql)
+	stage, refused := strings.CutPrefix(stage, "denied-")
+	refused = refused || stage == "denied"
+	action, masked, ok := dbgate.Analyze(s.event.Protocol, sql)
 	cfg := s.manager.cat.Publisher.Audit
 	e := dbaudit.Event{Channel: ch.number, Kind: stage, SQL: masked, Status: "ok", Tx: ch.inTx.Load()}
 	if stage == "query" {
 		e.Status = "running"
 	}
-	if stage == "denied" || !ok && stage != "client" {
+	if refused || !ok && stage != "client" {
 		e.Rule = "sql-policy"
 	} else if stage != "client" {
-		for _, rule := range cfg.Deny {
-			if rule.matches(s.event, tag, obj) {
-				e.Rule = rule.Name
-				break
-			}
-		}
+		e.Rule = sqlDeny(cfg.Deny, s.event, action)
+	}
+	if stage != "client" {
+		e.SQLFacts = s.sqlFacts(ch, stage, action, ok)
 	}
 	if cfg.Full && (ok && stage != "client" || s.client() == "dbeaver") {
 		var err error
 		e.Data, err = json.Marshal(map[string]any{"sql": sql, "params": args})
 		if err != nil {
 			s.cancel()
-			return errAudit
+			return ErrDBAudit
 		}
 	}
 	if e.Rule != "" {
@@ -158,7 +179,7 @@ func (s *dbSession) commandOn(ch *dbChannel, stage, sql string, args ...any) err
 		return err
 	}
 	// For a pre-existing protocol refusal preserve its specific client error.
-	if e.Alert && stage != "denied" {
+	if e.Alert && !refused {
 		return errors.New(e.Message)
 	}
 	return nil
@@ -179,7 +200,7 @@ func (s *dbSession) replyOn(ch *dbChannel, start time.Time, r dbgate.Result, err
 		e.Data, marshalErr = json.Marshal(r)
 		if marshalErr != nil {
 			s.cancel()
-			return errAudit
+			return ErrDBAudit
 		}
 	}
 	return s.record(e)

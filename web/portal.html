@@ -938,6 +938,7 @@
     <h2 id="audit-title" class="text-xl font-semibold">Аудит баз данных</h2>
     <p id="audit-mode" class="text-xs text-muted"></p>
    </div>
+   <button id="sql-sim-open" class="choice bg-soft text-accent" aria-haspopup="dialog" aria-controls="sql-sim">Проверить на истории</button>
    <button id="audit-refresh" class="choice text-accent">Обновить</button>
    <button id="audit-close" class="choice bg-soft text-accent" autofocus>Закрыть</button>
   </header>
@@ -998,6 +999,93 @@
      <button id="audit-next" class="choice bg-soft text-accent" aria-label="Следующие события">→</button>
     </div>
    </aside>
+  </div>
+ </dialog>
+ <dialog id="sql-sim" class="tile text-ink backdrop:bg-black/50 m-auto" aria-labelledby="sql-sim-title">
+  <header class="flex items-center gap-3 p-4 sm:px-6">
+   <div class="mr-auto min-w-0">
+    <h2 class="text-xl font-semibold tracking-tight" id="sql-sim-title">Проверка политики SQL</h2>
+    <p class="text-xs text-muted mt-1">PostgreSQL и MySQL · Без повторного выполнения запросов и изменения прав</p>
+   </div>
+   <button id="sql-sim-back" class="choice bg-soft text-accent" autofocus>К журналу</button>
+  </header>
+  <div id="sql-sim-layout">
+   <form id="sql-sim-form" class="tile flex flex-col min-h-0 min-w-0">
+    <fieldset id="sql-sim-fields" class="grid content-start gap-4 min-w-0 min-h-0 overflow-auto p-4" disabled>
+     <section class="grid gap-3">
+      <div class="flex items-center justify-between gap-2">
+       <h3 class="font-semibold">Выборка</h3>
+       <button type="button" class="text-accent text-xs font-semibold cursor-pointer" id="sql-sim-month">Последние 30 дней</button>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+       <label>С даты<input id="sql-sim-from" class="ad-field" type="date" required></label>
+       <label>По дату включительно<input id="sql-sim-until" class="ad-field" type="date" required></label>
+       <label>СУБД<select id="sql-sim-protocol" class="ad-field"><option value="">Обе СУБД</option><option value="postgres">PostgreSQL</option><option value="mysql">MySQL</option></select></label>
+       <label>Контур<select id="sql-sim-contour" class="ad-field"></select></label>
+      </div>
+      <label class="flex items-center gap-2"><input id="sql-sim-prepare" type="checkbox" class="size-4 accent-accent">Включить подготовку запросов</label>
+     </section>
+     <section class="grid gap-2">
+      <div class="flex gap-2 items-center justify-between">
+       <h3 class="font-semibold">Доступ к базам</h3>
+       <button type="button" class="text-accent text-xs font-semibold cursor-pointer" id="sql-sim-all">Выбрать все</button>
+      </div>
+      <label>Чьи права меняем в черновике<select id="sql-sim-who" class="ad-field"></select></label>
+      <label id="sql-sim-login" hidden>Логин в «Маяке»<input id="sql-sim-user" placeholder="local:operator или имя@ДОМЕН" class="ad-field" autocomplete="off" maxlength="256"></label>
+      <div id="sql-sim-assets" class="grid gap-2 min-w-0"></div>
+     </section>
+     <section class="grid gap-2">
+      <div class="flex items-center gap-2 justify-between">
+       <h3 class="font-semibold">Запреты SQL</h3>
+       <button type="button" class="text-accent text-xs font-semibold cursor-pointer" id="sql-sim-add">+ Добавить правило</button>
+      </div>
+      <p class="text-xs text-muted">Оставьте поле пустым, чтобы охватить все значения. Приоритет у первого совпадения.</p>
+      <div id="sql-sim-rules" class="grid gap-2 min-w-0"></div>
+     </section>
+    </fieldset>
+    <div class="p-3 mt-auto grid gap-2 border-t border-line">
+     <button id="sql-sim-run" class="choice ad-primary" disabled>Сравнить правила</button>
+     <button type="button" class="text-xs text-accent cursor-pointer" id="sql-sim-reset">Загрузить действующие правила</button>
+    </div>
+   </form>
+   <section id="sql-sim-panel" aria-label="Результаты моделирования SQL" class="min-w-0 min-h-0 overflow-auto">
+    <p id="sql-sim-status" class="tile p-4 text-sm mb-3 empty:hidden" role="status"></p>
+    <div id="sql-sim-intro" class="tile p-6 sm:p-8">
+     <span class="text-xs text-accent font-semibold">Действующие правила → Черновик</span>
+     <h3 class="text-lg font-semibold mt-2">К каким данным изменится доступ?</h3>
+     <p class="text-sm text-muted mt-2 max-w-xl">Например, выберите «Только чтение» для роли редактора или добавьте запрет SELECT для представления. Сравнение покажет, какие запросы пропустил бы шлюз.</p>
+     <p class="text-sm text-muted mt-3 max-w-xl">Исходные права берутся из записи сеанса. На результат запроса в самой базе также влияют её собственные права и состояние данных.</p>
+    </div>
+    <div id="sql-sim-report" class="grid gap-3" hidden>
+     <section class="tile p-4">
+      <div class="flex flex-wrap gap-2 items-center justify-between">
+       <h3 class="font-semibold" id="sql-sim-total"></h3>
+       <span class="text-sm font-semibold text-accent" id="sql-sim-coverage"></span>
+      </div>
+      <progress id="sql-sim-meter" class="h-2 w-full rounded-full overflow-hidden my-3" aria-label="Покрытие"></progress>
+      <p class="text-sm text-muted break-words" id="sql-sim-impact"></p>
+      <div id="sql-sim-operations" class="flex flex-wrap gap-2 mt-3 empty:hidden"></div>
+      <p class="text-xs text-muted mt-2 empty:hidden" id="sql-sim-missing"></p>
+      <details class="mt-3 text-xs text-muted"><summary class="text-accent font-medium">Параметры и версии</summary><p class="break-all whitespace-pre-wrap mt-2" id="sql-sim-versions"></p></details>
+     </section>
+     <section id="sql-sim-breakdown" class="tile p-4 min-w-0">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+       <h3 class="font-semibold">Операции и объекты</h3>
+       <input id="sql-sim-search" type="search" class="ad-field max-w-60" aria-label="Фильтр объектов" placeholder="База, объект, роль, операция">
+      </div>
+      <div class="max-h-60 overflow-auto">
+       <table class="w-full text-xs text-left tabular-nums">
+        <thead><tr><th>База и роль</th><th>Объект</th><th>Операция</th><th>Всего</th><th>Новые запреты</th><th>Новые разрешения</th><th>Нет данных</th></tr></thead>
+        <tbody id="sql-sim-objects"></tbody>
+       </table>
+      </div>
+      <p id="sql-sim-truncated" class="text-xs text-muted mt-2 empty:hidden"></p>
+     </section>
+     <div id="sql-sim-filters" role="group" aria-label="Показать примеры по результату"></div>
+     <p class="text-xs text-muted px-1" id="sql-sim-hint"></p>
+     <div id="sql-sim-examples" class="grid gap-3 min-w-0"></div>
+    </div>
+   </section>
   </div>
  </dialog>
  <dialog id="audit-confirm" class="tile m-auto w-[min(94vw,440px)] text-ink p-6 backdrop:bg-black/50" aria-labelledby="audit-confirm-title">

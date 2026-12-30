@@ -23,7 +23,7 @@ func (m *mysqlWire) prepare(sql string) error {
 		stmt, err = parseStatement("mysql", m.login.Control, sql)
 	}
 	if err != nil {
-		return m.reject(sql, 1142, "42000", err.Error())
+		return m.failure(1142, "42000", m.refused("denied-prepare", sql, err).Error())
 	}
 	if err := m.command(stage, sql); err != nil {
 		return m.failure(1142, "42000", err.Error())

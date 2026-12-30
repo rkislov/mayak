@@ -178,7 +178,7 @@ func (b *Broker) SimulateSSH(ctx context.Context, admin Visitor, edit SSHSetting
 		samples[c.Change]++
 		alias := ""
 		if subject != "" {
-			alias = hex.EncodeToString(sshFactDigest(salt, subject)[:6])
+			alias = hex.EncodeToString(factDigest(salt, subject)[:6])
 		}
 		r.Examples = append(r.Examples, SSHExample{
 			Comparison: c, Session: e.Session, Seq: e.Seq, At: e.At, Target: pair.target,

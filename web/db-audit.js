@@ -10,7 +10,7 @@
   const root = el('db-audit'), confirm = el('audit-confirm'), canvas = el('audit-canvas');
   const video = el('audit-video'), download = el('audit-download');
   const ctx = canvas.getContext('2d');
-  const kinds = {open:'Подключение',close:'Закрытие',query:'Запрос',reply:'Ответ',prepare:'Подготовка',denied:'Отказ',
+  const kinds = {policy:'Проверка политики SQL',open:'Подключение',close:'Закрытие',query:'Запрос',reply:'Ответ',prepare:'Подготовка',denied:'Отказ',
     client:'Клиент',ui:'Действие',read:'Чтение',stop:'Завершение',login:'Вход',input:'Ввод',video:'Запись экрана'};
   const inputs = {move:'Движение мыши',down:'Нажатие кнопки мыши',up:'Отпускание кнопки мыши',wheel:'Прокрутка',
     keyDown:'Нажатие клавиши',keyUp:'Отпускание клавиши',reset:'Сброс ввода'};
@@ -23,7 +23,7 @@
     (e.data?.index && ['table','page','select'].includes(e.data.action) ? ' №' + e.data.index : '') : kinds[e.kind] || e.kind;
   const dateTime = new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'medium'});
   const stamp = e => dateTime.format(new Date(e.at));
-  const client = e => e.kind === 'read' ? 'Просмотр записей' : e.client === 'web' ? 'SQL-редактор' :
+  const client = e => e.kind==='policy' ? 'Проверка политики' : e.kind === 'read' ? 'Просмотр записей' : e.client === 'web' ? 'SQL-редактор' :
     e.client === 'dbeaver' ? 'DBeaver' : e.client === 'ssh' ? 'Меню SSH' : 'Внешний клиент';
   const engine = e => e.protocol ? protocolName(e.protocol) : 'СУБД';
   const api = '/api/db-audit';
@@ -31,6 +31,12 @@
     MediaRecorder.isTypeSupported('video/webm');
   let summary = {}, group = 'sessions', current, active = new Set(), checking = false, disposed = false;
   let frames = [], position = 0, timer, exportJob;
+  const simulation = setupSQLSimulation({make,openSession:e=>{
+    if (exportJob || disposed || !root.open) return false;
+    select({session:e.session,seq:e.seq,client:e.client},true);
+    return true;
+  }});
+  el('sql-sim-open').addEventListener('click',()=>{pause();video.pause();});
   async function request(url,stop = false) {
     const res = await fetch(url,{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(20000),
       ...(stop ? {method:'POST',headers:{'Content-Type':'application/json'},body:'{}'} : {})});
@@ -137,6 +143,7 @@
         put('audit-empty','Для этого сеанса нет событий.');
         return;
       }
+      if (!s.meta.protocol && s.events[0].protocol) s.meta=s.events[0];
       const first = !frames.length;
       appendFrames(incoming);
       filterEvents(false);
@@ -496,6 +503,7 @@
   function finishExport(job,save) {
     if (!job || job !== exportJob) return;
     exportJob = null;
+    el('sql-sim-open').disabled=false;
     pause();
     if (job.recorder.state !== 'inactive') job.recorder.stop();
     job.stream.getTracks().forEach(track => track.stop());
@@ -520,6 +528,7 @@
     try {
       stream = canvas.captureStream(15);
       const recorder = new MediaRecorder(stream,{mimeType:'video/webm',videoBitsPerSecond:1800000});
+      el('sql-sim-open').disabled=true;
       const job = exportJob = {stream,recorder,chunks:[],complete:false};
       recorder.ondataavailable = event => {
         if (job === exportJob && event.data.size) job.chunks.push(event.data);
@@ -573,6 +582,7 @@
     ctx.clearRect(0,0,canvas.width,canvas.height);
   }
   function close() {
+    simulation.clear();
     confirm.close();
     el('audit-apply').onclick = null;
     clearDetails();

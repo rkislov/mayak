@@ -33,6 +33,7 @@ type DBAdmission struct {
 // JDBC can open independent connections within one desktop. Neither a
 // refusal nor an audit event may inherit another connection's transaction.
 type dbChannel struct {
+	objects map[string]dbgate.Table // immutable once this channel accepts SQL
 	number  uint32
 	elapsed func() time.Duration // DBeaver recording timeline
 	inTx    atomic.Bool
@@ -125,7 +126,10 @@ func (b *Broker) reserveDB(v Visitor, id string, done <-chan struct{}, client st
 		return nil, empty, ErrHidden
 	}
 	s.instance, s.control = p.Instance, control
-	s.event = dbaudit.Event{Session: auditID(), Protocol: p.Protocol, User: v.Principal, Database: p.Database, Role: p.User, Client: client, Connection: id}
+	s.event = dbaudit.Event{
+		Session: auditID(), Policy: "sql-1-" + sqlDigest([]any{b.Directory.cat.Publisher.Audit.Deny, control})[:16],
+		Protocol: p.Protocol, User: v.Principal, Database: p.Database, Role: p.User, Client: client, Connection: id,
+	}
 	if len(b.db) >= 128 {
 		s.cancel()
 		return nil, empty, ErrCapacity
@@ -254,6 +258,18 @@ func (s *dbSession) openChannel(ctx context.Context, ch *dbChannel) (*checkedDB,
 	if err != nil {
 		return nil, err
 	}
+	// Capture the readable catalog on this same connection, before any user
+	// transaction. Native and JDBC clients do not open the portal's tree.
+	if s.client() != "web" {
+		tables, err := conn.Tables(ctx)
+		if errors.Is(err, dbgate.ErrClosed) || ctx.Err() != nil {
+			conn.Close()
+			return nil, ErrHidden
+		}
+		if err == nil {
+			ch.indexObjects(tables)
+		}
+	}
 	c := &checkedDB{Session: conn, s: s, ch: ch}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -371,6 +387,7 @@ func (b *Broker) OpenDB(ctx context.Context, v Visitor, id string, done <-chan s
 	if err == nil {
 		a.Tables, err = conn.Tables(s.ctx)
 		if err == nil {
+			s.dbChannel.indexObjects(a.Tables)
 			err = s.catalog(a.Tables, a.Version)
 		}
 	}

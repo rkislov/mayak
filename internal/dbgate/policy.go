@@ -17,17 +17,34 @@ var (
 	errReadOnly      = errors.New("разрешено только чтение данных")
 	errBeginRequired = errors.New("перед изменением данных выполните BEGIN")
 	errParams        = errors.New("проверьте параметры запроса")
+	errAlreadyInTx   = errors.New("транзакция уже начата")
+	errNoTransaction = errors.New("нет открытой транзакции")
 )
 
 // IsDenied reports policy decisions separately from execution and transport errors.
 func IsDenied(err error) bool {
-	return errors.Is(err, errPolicy) || errors.Is(err, errReadOnly) || errors.Is(err, errBeginRequired)
+	return errors.Is(err, errPolicy) || errors.Is(err, errReadOnly) || errors.Is(err, errBeginRequired) ||
+		errors.Is(err, errAlreadyInTx) || errors.Is(err, errNoTransaction)
 }
 
 // Inspect uses the execution grammar independently of the caller's role.
 // Only validated identifiers may appear in the template. Never quote any
 // fragment of an unparsed request in the audit log.
 func Inspect(protocol, sql string) (tag, object, masked string, ok bool) {
+	a, masked, ok := Analyze(protocol, sql)
+	return a.Operation, a.Object, masked, ok
+}
+
+// SQLAction separates the case-insensitive policy key from the identifiers
+// used for catalog lookup. It never contains SQL literals or bind values.
+type SQLAction struct {
+	Operation string `json:"operation"`
+	Object    string `json:"object,omitempty"`
+	Schema    string `json:"schema,omitempty"`
+	Name      string `json:"name,omitempty"`
+}
+
+func Analyze(protocol, sql string) (SQLAction, string, bool) {
 	s, err := parseStatement(protocol, true, sql)
 	if err != nil {
 		sql = strings.TrimSpace(sql)
@@ -35,7 +52,7 @@ func Inspect(protocol, sql string) (tag, object, masked string, ok bool) {
 		for i < len(sql) && i <= 16 && (letter(sql[i]) || digit(sql[i])) {
 			i++
 		}
-		tag = strings.ToUpper(sql[:i])
+		tag := strings.ToUpper(sql[:i])
 		switch tag {
 		case "SELECT", "INSERT", "UPDATE", "DELETE", "SHOW", "BEGIN", "START", "COMMIT", "ROLLBACK",
 			"SET", "USE", "CREATE", "ALTER", "DROP", "TRUNCATE", "GRANT", "REVOKE", "COPY", "WITH",
@@ -43,14 +60,14 @@ func Inspect(protocol, sql string) (tag, object, masked string, ok bool) {
 		default:
 			tag = "UNKNOWN"
 		}
-		return tag, "", tag + " [masked]", false
+		return SQLAction{Operation: tag}, tag + " [masked]", false
 	}
 	for i, t := range s.tokens {
 		if literal(t) {
 			s.tokens[i] = "?"
 		}
 	}
-	return s.tag, s.object, strings.Join(s.tokens, " "), true
+	return SQLAction{s.tag, s.object, s.schema, s.name}, strings.Join(s.tokens, " "), true
 }
 
 // Check validates the entire statement, including placeholders. Session.Query
@@ -61,23 +78,47 @@ func Check(protocol string, control bool, sql string) error {
 }
 
 type statement struct {
-	tag, text, object string
-	tokens            []string
-	params            int
+	tag, text, object, schema, name string
+	tokens                          []string
+	params                          int
 }
 
-func (s statement) writes() bool {
-	return s.tag == "INSERT" || s.tag == "UPDATE" || s.tag == "DELETE"
+func Writes(tag string) bool { return tag == "INSERT" || tag == "UPDATE" || tag == "DELETE" }
+
+// CheckAccess is the gateway's privilege and transaction check after parsing.
+// A prepared statement does not require BEGIN until actual execution.
+func CheckAccess(tag string, control, inTx, prepare bool) error {
+	if Writes(tag) && !control {
+		return errReadOnly
+	}
+	if prepare {
+		return nil
+	}
+	switch tag {
+	case "BEGIN":
+		if inTx {
+			return errAlreadyInTx
+		}
+	case "COMMIT", "ROLLBACK":
+		if !inTx {
+			return errNoTransaction
+		}
+	default:
+		if Writes(tag) && !inTx {
+			return errBeginRequired
+		}
+	}
+	return nil
 }
 
 // Both dialects accept only this small grammar. No comments, dollar-quoted
 // strings, escapes, casts, session variables, subqueries or arbitrary calls.
 // The parser never rewrites identifiers or values supplied by the user.
 type parser struct {
-	pg     bool
-	object string
-	tokens []string
-	params int
+	pg                   bool
+	object, schema, name string
+	tokens               []string
+	params               int
 }
 
 func parseStatement(protocol string, control bool, sql string) (statement, error) {
@@ -140,10 +181,10 @@ func parseStatement(protocol string, control bool, sql string) (statement, error
 	if !ok || len(p.tokens) != 0 {
 		return statement{}, errPolicy
 	}
-	if s.writes() && !control {
-		return statement{}, errReadOnly
+	if err := CheckAccess(s.tag, control, false, true); err != nil {
+		return statement{}, err
 	}
-	s.params, s.object = p.params, p.object
+	s.params, s.object, s.schema, s.name = p.params, p.object, p.schema, p.name
 	return s, nil
 }
 
@@ -186,19 +227,28 @@ func (p *parser) column() bool {
 	return p.identifier() && (!p.take(".") || p.identifier())
 }
 
+func (p *parser) catalogName(token string) string {
+	if p.pg && token[0] != '"' {
+		return strings.ToLower(token)
+	}
+	return strings.Trim(token, "`\"")
+}
+
 func (p *parser) table() bool {
 	name := p.peek()
 	if !p.identifier() {
 		return false
 	}
-	p.object = strings.Trim(name, "`\"")
+	p.name = p.catalogName(name)
+	p.object = p.name
 	// MySQL's schema qualifier would change the selected database.
 	if p.pg && p.take(".") {
 		name = p.peek()
 		if !p.identifier() {
 			return false
 		}
-		p.object += "." + strings.Trim(name, "`\"")
+		p.schema, p.name = p.name, p.catalogName(name)
+		p.object += "." + p.name
 	}
 	p.object = strings.ToLower(p.object)
 	return true

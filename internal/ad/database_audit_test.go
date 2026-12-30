@@ -66,7 +66,7 @@ func TestDBAuditAccessAndDenial(t *testing.T) {
 		t.Fatal("wrong summary or unrecorded page access", err)
 	}
 	m.audit.Close()
-	if err := s.command("query", "SELECT 1"); !errors.Is(err, errAudit) || s.ctx.Err() == nil {
+	if err := s.command("query", "SELECT 1"); !errors.Is(err, ErrDBAudit) || s.ctx.Err() == nil {
 		t.Fatal("continued without mandatory recording")
 	}
 }

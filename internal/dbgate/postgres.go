@@ -262,7 +262,7 @@ func (p *pgWire) extended(msg pg.FrontendMessage) error {
 			return nil
 		}
 		if err := Check("postgres", p.login.Control, m.Query); err != nil {
-			return p.denied(m.Query, err)
+			return p.refused("denied-prepare", m.Query, err)
 		}
 		if err := p.command("prepare", m.Query); err != nil {
 			return err

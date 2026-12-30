@@ -34,7 +34,7 @@ func TestInspect(t *testing.T) {
 }
 
 func TestIsDenied(t *testing.T) {
-	for _, err := range []error{errPolicy, errReadOnly, errBeginRequired} {
+	for _, err := range []error{errPolicy, errReadOnly, errBeginRequired, CheckAccess("BEGIN", true, true, false), CheckAccess("COMMIT", true, false, false)} {
 		if !IsDenied(fmt.Errorf("wrapped: %w", err)) {
 			t.Error("unclassified denial", err)
 		}

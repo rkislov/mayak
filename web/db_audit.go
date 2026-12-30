@@ -1,9 +1,12 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/rkislov/mayak/internal/ad"
 	"github.com/rkislov/mayak/internal/webauth"
@@ -29,6 +32,47 @@ func dbAuditRoutes(mux *http.ServeMux, b *ad.Broker) {
 			return
 		}
 		json.NewEncoder(w).Encode(summary)
+	})
+	auditRoute(mux, "GET /api/db-audit/simulation", func(w http.ResponseWriter, r *http.Request, admin string) {
+		view, err := b.SQLConfiguration(admin)
+		if err != nil {
+			w.WriteHeader(404)
+			return
+		}
+		json.NewEncoder(w).Encode(view)
+	})
+	auditRoute(mux, "POST /api/db-audit/simulate", func(w http.ResponseWriter, r *http.Request, admin string) {
+		var draft ad.SQLDraft
+		if !decode(w, r, &draft) {
+			return
+		}
+		id, _ := webauth.Current(r)
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		go func() {
+			select {
+			case <-id.Done():
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		result, err := b.SimulateSQL(ctx, admin, draft)
+		switch {
+		case ctx.Err() != nil:
+			w.WriteHeader(http.StatusRequestTimeout)
+		case err == nil:
+			json.NewEncoder(w).Encode(result)
+		case errors.Is(err, ad.ErrHidden):
+			w.WriteHeader(403)
+		case errors.Is(err, ad.ErrBusy):
+			w.WriteHeader(429)
+		case errors.Is(err, ad.ErrConflict):
+			w.WriteHeader(409)
+		case errors.Is(err, ad.ErrDBAudit):
+			w.WriteHeader(503)
+		default:
+			http.Error(w, err.Error(), 422)
+		}
 	})
 	auditRoute(mux, "GET /api/db-audit/{session}", func(w http.ResponseWriter, r *http.Request, admin string) {
 		var after int64

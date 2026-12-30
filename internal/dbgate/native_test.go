@@ -123,7 +123,7 @@ func TestNativeCommand(t *testing.T) {
 				}
 				return nil
 			})
-			want := []string{"prepare " + forbidden, "denied " + invalid, "client " + local, "client " + local}
+			want := []string{"prepare " + forbidden, "denied-prepare " + invalid, "client " + local, "client " + local}
 			if protocol == "postgres" {
 				c, err := pgx.ConnectConfig(ctx, f.postgresConfig(t))
 				if err != nil {

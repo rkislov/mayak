@@ -17,7 +17,7 @@ import (
 	"github.com/rkislov/mayak/internal/webauth"
 )
 
-//go:embed users.html users.js index.html account.html login.html mayak.css theme.js desktop.html desktop.js directory.html directory.js portal.html portal.js connections.html connections.js terminal.js database.js dbeaver.js db-audit.js ssh-notices.js ssh-audit.js ssh-simulation.js ssh-settings.js ssh-delivery.js ssh-menu.js xterm.min.js
+//go:embed users.html users.js index.html account.html login.html mayak.css theme.js desktop.html desktop.js directory.html directory.js portal.html portal.js connections.html connections.js terminal.js database.js dbeaver.js db-simulation.js db-audit.js ssh-notices.js ssh-audit.js ssh-simulation.js ssh-settings.js ssh-delivery.js ssh-menu.js xterm.min.js
 var assets embed.FS
 
 func valid(theme string) bool {
@@ -106,7 +106,7 @@ func Preview(dir, profile string) http.Handler {
      </dialog><script defer src="/ssh-menu.js"></script>`, 1)
 				}
 				if id.Admin {
-					html = strings.Replace(html, "<!--audit-->", `<script defer src="/db-audit.js"></script><script defer src="/ssh-notices.js"></script><script defer src="/ssh-audit.js"></script><script defer src="/ssh-simulation.js"></script><script defer src="/ssh-settings.js"></script><script defer src="/ssh-delivery.js"></script>`, 1)
+					html = strings.Replace(html, "<!--audit-->", `<script defer src="/db-simulation.js"></script><script defer src="/db-audit.js"></script><script defer src="/ssh-notices.js"></script><script defer src="/ssh-audit.js"></script><script defer src="/ssh-simulation.js"></script><script defer src="/ssh-settings.js"></script><script defer src="/ssh-delivery.js"></script>`, 1)
 				} else if id.SSHAuditor {
 					html = strings.Replace(html, "<!--audit-->", `<script defer src="/ssh-notices.js"></script><script defer src="/ssh-audit.js"></script>`, 1)
 				}

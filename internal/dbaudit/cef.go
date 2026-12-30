@@ -46,7 +46,7 @@ func cef(e Event) string {
 		}
 	} else {
 		switch e.Kind {
-		case "open", "close", "query", "reply", "prepare", "denied", "client", "read", "stop", "login", "video":
+		case "open", "close", "query", "reply", "prepare", "denied", "client", "read", "stop", "login", "video", "policy":
 		default:
 			return ""
 		}

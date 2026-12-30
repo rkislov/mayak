@@ -144,13 +144,29 @@ func TestDBPortal(t *testing.T) {
 			if _, err := conn.QueryContext(ctx, "SELECT name FROM items_view WHERE id="+param, 1); err == nil {
 				t.Fatal("forbidden prepared statement")
 			}
+			if expected > 1 {
+				q("SELECT id FROM items WHERE name='secret-literal'", 200)
+				if tc.protocol == "postgres" {
+					q("SELECT id FROM public.items_materialized", 200)
+				}
+				checkSQLSimulation(t, request, admin, u, cards[0].ID, tc.protocol)
+				// Neither lifting a deny nor proposing write access in a draft
+				// should change the open connection or dispatch a statement.
+				q("SELECT * FROM items_view", 422)
+				q("BEGIN", 200)
+				q("DELETE FROM items WHERE id=3", 422)
+				q("ROLLBACK", 200)
+				if result := q("SELECT id FROM items ORDER BY id", 200); len(result.Rows) != 3 {
+					t.Fatal("simulation changed data")
+				}
+			}
 			var summary ad.DBAuditSummary
 			request(admin, "GET", "/api/db-audit", nil, 200, &summary)
 			if len(summary.Active) != 2 || len(summary.Alerts) < 2 || !summary.Full {
 				t.Fatal("incomplete audit")
 			}
 			for _, session := range summary.Sessions {
-				if session.Kind == "read" {
+				if session.Kind == "read" || session.Kind == "policy" {
 					continue
 				}
 				var events struct {

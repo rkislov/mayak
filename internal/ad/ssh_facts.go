@@ -21,7 +21,7 @@ type sshSubject struct {
 	Groups  map[string]bool `json:"groups"` // nil = unavailable; {} = known empty
 }
 
-func sshFactDigest(key []byte, value string) []byte {
+func factDigest(key []byte, value string) []byte {
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(value))
 	return mac.Sum(nil)
@@ -31,7 +31,7 @@ func (m *Manager) sshAlias(kind, id string) string {
 	if id == "" || len(m.sshFactKey) == 0 {
 		return ""
 	}
-	return kind + ":" + hex.EncodeToString(sshFactDigest(m.sshFactKey, kind+"\x00"+id)[:16])
+	return kind + ":" + hex.EncodeToString(factDigest(m.sshFactKey, kind+"\x00"+id)[:16])
 }
 
 // Take membership at the command check, not at admission: a sync can

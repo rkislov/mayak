@@ -161,6 +161,45 @@
   #sql-query{color:CanvasText}
  }
 }
+@source "./db-simulation.js";
+@layer components{
+ #sql-sim{@apply w-[min(97vw,1320px)] h-[min(95dvh,930px)] max-h-none max-w-none overflow-hidden}
+ #sql-sim[open]{@apply flex flex-col}
+ #sql-sim .tile{@apply rounded-2xl}
+ #sql-sim-layout{@apply grid gap-3 p-3 flex-1 min-h-0;grid-template-columns: minmax(345px,28%) minmax(0,1fr);background:var(--bg)}
+ #sql-sim label{@apply block text-xs text-muted min-w-0}
+ #sql-sim :is(label,section){min-width:0}
+ #sql-sim .ad-field{@apply p-2 text-sm mt-1}
+ #sql-sim .choice{@apply text-sm px-4 py-2.5 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed}
+ #sql-sim-meter{appearance:none;accent-color:var(--accent);background:var(--line)}
+ #sql-sim-meter::-webkit-progress-bar{background:var(--line)}
+ #sql-sim-meter::-webkit-progress-value{background:var(--accent)}
+ #sql-sim-meter::-moz-progress-bar{background:var(--accent)}
+ #sql-sim-breakdown{container-type:inline-size}
+ #sql-sim-breakdown :is(th,td){@apply p-2 border-b border-line align-top break-words max-w-56;overflow-wrap:anywhere}
+ #sql-sim-breakdown th{@apply text-accent bg-soft sticky top-0}
+ #sql-sim-breakdown td:nth-child(n+4){@apply text-right}
+ @container (max-width:680px){
+  #sql-sim-breakdown :is(table,tbody){display:block}
+  #sql-sim-breakdown thead{@apply sr-only}
+  #sql-sim-objects tr{@apply grid grid-cols-2 gap-2 p-3 mb-2 rounded-xl border border-line}
+  #sql-sim-objects td{@apply border-0 p-0 max-w-none}
+  #sql-sim-objects td:first-child{@apply col-span-2}
+  #sql-sim-objects td:nth-child(3){@apply text-right font-semibold text-accent}
+  #sql-sim-objects td:nth-child(n+4){@apply text-left text-sm}
+  #sql-sim-objects td:nth-child(n+4)::before{content:attr(data-label);@apply block text-xs text-muted font-normal}
+ }
+ #sql-sim-filters{@apply grid grid-cols-2 sm:grid-cols-4 gap-2}
+ #sql-sim-filters button{@apply border-2 border-transparent cursor-pointer p-3 text-xs text-left hover:border-line}
+ #sql-sim-filters [aria-pressed=true]{@apply border-accent text-accent}
+ #sql-sim-status[data-error=true]{@apply bg-orange-100 text-orange-900}
+ @media(max-width:860px),(max-height:520px){
+  #sql-sim{@apply w-screen h-dvh rounded-none overflow-auto}
+  #sql-sim-layout{@apply flex flex-col flex-none}
+  #sql-sim-fields,#sql-sim-panel{overflow:visible}
+  #sql-sim .ad-field[type=date]{@apply text-xs px-1}
+ }
+}
 @source "./db-audit.js";
 @layer components{
  #sql-results tbody tr[aria-selected=true]{@apply bg-soft text-accent}

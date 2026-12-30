@@ -151,7 +151,7 @@ func (n *nativeConn) query(sql string, args ...any) (Result, error) {
 		return r, err
 	}
 	if err := Check(n.login.Protocol, n.login.Control, sql); err != nil {
-		return Result{Transaction: n.tx}, n.denied(sql, err)
+		return Result{Transaction: n.tx}, n.refused("denied-query", sql, err)
 	}
 	r, err := n.session.Query(n.ctx, sql, args...)
 	n.tx = r.Transaction
@@ -162,14 +162,18 @@ func (n *nativeConn) command(stage, sql string) error {
 	if n.login.Command != nil {
 		return n.login.Command(stage, sql)
 	}
-	if stage == "denied" && n.login.Denied != nil {
+	if (stage == "denied" || strings.HasPrefix(stage, "denied-")) && n.login.Denied != nil {
 		n.login.Denied()
 	}
 	return nil
 }
 
 func (n *nativeConn) denied(sql string, reason error) error {
-	if err := n.command("denied", sql); err != nil {
+	return n.refused("denied", sql, reason)
+}
+
+func (n *nativeConn) refused(stage, sql string, reason error) error {
+	if err := n.command(stage, sql); err != nil {
 		return err
 	}
 	return reason

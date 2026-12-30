@@ -257,7 +257,8 @@ func (m *Manager) restore(pubs map[string]publication) error {
 	if err != nil || len(key) != 32 {
 		return errors.New("не удалось прочитать ключ подключений")
 	}
-	m.sshFactKey = sshFactDigest(key, "mayak:ssh-facts:v1")
+	m.sqlFactKey = factDigest(key, "mayak:sql-facts:v1")
+	m.sshFactKey = factDigest(key, "mayak:ssh-facts:v1")
 	block, err := aes.NewCipher(key)
 	clear(key)
 	if err != nil {

@@ -12,9 +12,10 @@ type Target struct {
 	Control                               bool
 }
 type Table struct {
-	Schema string `json:"schema"`
-	Name   string `json:"name"`
-	Kind   string `json:"kind"` // table, view, materialized
+	Shadowed bool   `json:"-"` // PostgreSQL would resolve an unqualified reference elsewhere.
+	Schema   string `json:"schema"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"` // table, view, materialized
 }
 type Result struct {
 	Columns     []string    `json:"columns"`
@@ -31,7 +32,8 @@ type Session interface {
 }
 type Login struct {
 	// Command guards native preparation ("prepare"), local driver SQL
-	// ("client") and requests rejected before execution ("denied").
+	// ("client") and pre-execution refusals ("denied-prepare",
+	// "denied-query" or "denied" for a protocol refusal).
 	// SQL is untrusted and may contain secrets. Use Inspect before logging.
 	Command                            func(stage, sql string) error
 	AllowMetadata                      bool // private DBeaver bridge only
