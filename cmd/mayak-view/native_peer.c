@@ -2,6 +2,8 @@
 
 #define _GNU_SOURCE
 #include "native_peer.h"
+#include <freerdp/error.h>
+#include <stdatomic.h>
 #include <freerdp/input.h>
 #include <freerdp/gdi/gdi.h>
 #include <freerdp/crypto/crypto.h>
@@ -19,12 +21,16 @@ static freerdp_peer *front;
 static const char *expected_user;
 static BOOL logged_on, active, suppressed, refresh, control;
 static rdpContext *target;
+static atomic_bool revoked;
 
 BOOL mayak_native_enabled(void) { return front != NULL; }
 void mayak_native_control(int allowed) { control = allowed != 0; }
+// The stdin watcher only signals. All FreeRDP calls stay on the event loop.
+void mayak_native_revoke(void) { atomic_store(&revoked, TRUE); }
 
 static BOOL can_input(void) {
-    return target && active && logged_on && control && target->input && target->gdi;
+    return !atomic_load(&revoked) && target && active && logged_on &&
+           control && target->input && target->gdi;
 }
 
 static BOOL key_event(rdpInput *unused, UINT16 flags, UINT8 code) {
@@ -81,10 +87,14 @@ static BOOL post_connect(freerdp_peer *peer) {
     return logged_on && peer->authenticated;
 }
 static BOOL activate(freerdp_peer *peer) {
+    rdpSettings *s = peer->context->settings;
+    UINT32 depth = freerdp_settings_get_uint32(s,FreeRDP_ColorDepth);
     // Client Info can enable bulk compression again. Keep the bitmap
     // stream independent of the client's dictionary across reactivation.
     if (!post_connect(peer) ||
-        !freerdp_settings_set_bool(peer->context->settings,FreeRDP_CompressionEnabled,FALSE))
+        !freerdp_settings_get_bool(s,FreeRDP_FastPathOutput) ||
+        (depth != 15 && depth != 16 && depth != 24 && depth != 32) ||
+        !freerdp_settings_set_bool(s,FreeRDP_CompressionEnabled,FALSE))
         return FALSE;
     active = refresh = TRUE;
     return TRUE;
@@ -159,6 +169,11 @@ int mayak_accept(int fd, const char *certpath, const char *keypath, const char *
         !freerdp_settings_set_bool(s,FreeRDP_TlsSecurity,FALSE) ||
         !freerdp_settings_set_bool(s,FreeRDP_NlaSecurity,TRUE) ||
         !freerdp_settings_set_bool(s,FreeRDP_Authentication,TRUE) ||
+        // The listener has a single TCP transport and handles absolute
+        // pointer coordinates. Do not negotiate UDP or relative motion.
+        !freerdp_settings_set_bool(s,FreeRDP_SupportMultitransport,FALSE) ||
+        !freerdp_settings_set_uint32(s,FreeRDP_MultitransportFlags,0) ||
+        !freerdp_settings_set_bool(s,FreeRDP_HasRelativeMouseEvent,FALSE) ||
         !freerdp_settings_set_bool(s,FreeRDP_RedirectClipboard,FALSE) ||
         !freerdp_settings_set_bool(s,FreeRDP_DeviceRedirection,FALSE) ||
         !freerdp_settings_set_bool(s,FreeRDP_AudioPlayback,FALSE) ||
@@ -172,6 +187,7 @@ int mayak_accept(int fd, const char *certpath, const char *keypath, const char *
         !freerdp_settings_set_uint32(s,FreeRDP_ColorDepth,32))
         return 3;
     front->Logon=logon;
+    mayak_bitmap_init(ctx->update);
     front->PostConnect=post_connect;
     front->Activate=activate;
     front->ReceiveChannelData=discard_channel;
@@ -209,17 +225,25 @@ BOOL mayak_native_size(rdpSettings *s) {
 }
 
 BOOL mayak_native_events(rdpContext *ctx) {
+    if (atomic_load(&revoked)) {
+        freerdp_set_error_info(front->context->rdp, ERRINFO_RPC_INITIATED_DISCONNECT);
+        front->Close(front);
+        return FALSE;
+    }
     target=ctx;
     return pump(0);
 }
 
 BOOL mayak_native_frame(rdpContext *ctx, BOOL changed) {
     rdpGdi *g=ctx->gdi;
-    if (!active || suppressed || (!refresh && !changed) || !g || !g->primary_buffer)
+    if (atomic_load(&revoked) || !active || suppressed || (!refresh && !changed) ||
+        !g || !g->primary_buffer)
         return TRUE;
     rdpSettings *s=front->context->settings;
     if (freerdp_settings_get_uint32(s,FreeRDP_DesktopWidth)!=(UINT32)g->width ||
         freerdp_settings_get_uint32(s,FreeRDP_DesktopHeight)!=(UINT32)g->height) {
+        if (!freerdp_settings_get_bool(s,FreeRDP_DesktopResize))
+            return FALSE;
         active=FALSE;
         return freerdp_settings_set_uint32(s,FreeRDP_DesktopWidth,g->width) &&
                freerdp_settings_set_uint32(s,FreeRDP_DesktopHeight,g->height) &&

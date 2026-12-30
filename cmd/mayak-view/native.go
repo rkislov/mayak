@@ -55,7 +55,13 @@ func nativePeer() int {
 	if decoder.Decode(&dst) != nil || len(dst.Password) == 0 {
 		return 17
 	}
-	go func() { io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
+	go func() {
+		io.Copy(io.Discard, os.Stdin)
+		C.mayak_native_revoke()
+		// Bound shutdown even if the controller itself has disappeared.
+		time.Sleep(300 * time.Millisecond)
+		os.Exit(0)
+	}()
 	host, port, err := net.SplitHostPort(dst.Address)
 	number, e := strconv.ParseUint(port, 10, 16)
 	if err != nil || e != nil || number == 0 {

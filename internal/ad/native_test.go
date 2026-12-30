@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -208,7 +209,7 @@ IFS= read -r activate <&3
 printf '\001' >&4
 IFS= read -r target
 case "$target" in *pc.lab.example*Password*Control*true*) printf T >&3 ;; esac
-IFS= read -r finish <&3
+if ! IFS= read -r finish; then printf D >&3; fi
 `
 			if err := os.WriteFile(pub.Binary, []byte(peer), 0700); err != nil {
 				t.Fatal(err)
@@ -247,6 +248,9 @@ IFS= read -r finish <&3
 					t.Fatal("missing authorized target", err)
 				}
 				close(done)
+				if _, err := io.ReadFull(c, signal[:]); err != nil || signal[0] != 'D' {
+					t.Fatal("expected stdin EOF for orderly disconnect", err)
+				}
 			} else if err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 				t.Fatal("expected revocation before target delivery", err)
 			}
@@ -257,13 +261,19 @@ IFS= read -r finish <&3
 
 func nativeCertificate(t *testing.T, from, until time.Time) NativeConfig {
 	t.Helper()
+	return nativeCertificateWithTemplate(t, x509.Certificate{NotBefore: from, NotAfter: until})
+}
+
+func nativeCertificateWithTemplate(t *testing.T, cert x509.Certificate) NativeConfig {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const host = "proxy.lab.example"
-	cert := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{host}, NotBefore: from, NotAfter: until}
-	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+	cert.SerialNumber = big.NewInt(1)
+	cert.DNSNames = []string{host}
+	der, err := x509.CreateCertificate(rand.Reader, &cert, &cert, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,6 +292,40 @@ func nativeCertificate(t *testing.T, from, until time.Time) NativeConfig {
 	return NativeConfig{
 		Host: host, Bind: "127.0.0.1", Ports: []int{43389},
 		Cert: put("proxy.pem", "CERTIFICATE", der), Key: put("proxy.key", "PRIVATE KEY", private),
+	}
+}
+
+func TestNativeCertificateUsage(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		name string
+		ku   x509.KeyUsage
+		eku  []x509.ExtKeyUsage
+		oids []asn1.ObjectIdentifier
+		ok   bool
+	}{
+		{"unrestricted", 0, nil, nil, true},
+		{"server", x509.KeyUsageDigitalSignature, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}, nil, true},
+		{"any purpose", 0, []x509.ExtKeyUsage{x509.ExtKeyUsageAny}, nil, true},
+		{"Microsoft RDP", x509.KeyUsageDigitalSignature, nil, []asn1.ObjectIdentifier{{1, 3, 6, 1, 4, 1, 311, 54, 1, 2}}, true},
+		{"client only", x509.KeyUsageDigitalSignature, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, nil, false},
+		{"unknown only", 0, nil, []asn1.ObjectIdentifier{{1, 2, 3, 4}}, false},
+		{"CA use only", x509.KeyUsageCertSign, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, nil, false},
+		{"encipherment only with ECDSA", x509.KeyUsageKeyEncipherment, nil, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := nativeCertificateWithTemplate(t, x509.Certificate{
+				NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+				KeyUsage: tc.ku, ExtKeyUsage: tc.eku, UnknownExtKeyUsage: tc.oids,
+			})
+			if err := cfg.validateTLS(); (err == nil) != tc.ok {
+				t.Fatalf("want accepted=%t, got %v", tc.ok, err)
+			}
+		})
+	}
+	rsa := &x509.Certificate{PublicKeyAlgorithm: x509.RSA, KeyUsage: x509.KeyUsageKeyEncipherment}
+	if err := nativeCertificateUsage(rsa); err != nil {
+		t.Fatal(err)
 	}
 }
 

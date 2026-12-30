@@ -16,6 +16,12 @@ static struct {
     UINT32 width, height, depth;
 } mayak_previous;
 
+static void mayak_bitmap_init(rdpUpdate *update) {
+    // FreeRDP 3.15 also sets NO_BITMAP_COMPRESSION_HDR on uncompressed
+    // rectangles in automatic mode. Windows App requires flags == 0.
+    update->autoCalculateBitmapData = FALSE;
+}
+
 static void mayak_bitmap_reset(void) {
     free(mayak_previous.pixels);
     memset(&mayak_previous, 0, sizeof(mayak_previous));

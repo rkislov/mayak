@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/rkislov/mayak/internal/rdpfile"
@@ -40,11 +43,48 @@ func (n NativeConfig) validate(used map[int]bool) error {
 		}
 		used[port] = true
 	}
-	cert, err := tls.LoadX509KeyPair(n.Cert, n.Key)
-	if err != nil || cert.Leaf == nil || cert.Leaf.VerifyHostname(n.Host) != nil || time.Now().Before(cert.Leaf.NotBefore) || !time.Now().Before(cert.Leaf.NotAfter) {
+	return n.validateTLS()
+}
+
+func (n NativeConfig) validateTLS() error {
+	pair, err := tls.LoadX509KeyPair(n.Cert, n.Key)
+	if err != nil {
+		return errors.New("проверьте сертификат и закрытый ключ RDP-прокси")
+	}
+	leaf := pair.Leaf
+	if leaf == nil { // GODEBUG=x509keypairleaf=0
+		leaf, err = x509.ParseCertificate(pair.Certificate[0])
+	}
+	now := time.Now()
+	if err != nil || leaf.VerifyHostname(n.Host) != nil || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
 		return errors.New("проверьте ключ, срок и имя в сертификате RDP-прокси")
 	}
-	return nil
+	return nativeCertificateUsage(leaf)
+}
+
+// An omitted KU or EKU imposes no restriction. Client trust in the issuing
+// CA is separate and cannot be established from the proxy's local trust store.
+func nativeCertificateUsage(leaf *x509.Certificate) error {
+	usage := x509.KeyUsageDigitalSignature
+	if leaf.PublicKeyAlgorithm == x509.RSA {
+		usage |= x509.KeyUsageKeyEncipherment
+	}
+	if leaf.KeyUsage != 0 && leaf.KeyUsage&usage == 0 {
+		return errors.New("назначение ключа сертификата RDP-прокси несовместимо с TLS")
+	}
+	if len(leaf.ExtKeyUsage)+len(leaf.UnknownExtKeyUsage) == 0 ||
+		slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageAny) ||
+		slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) {
+		return nil
+	}
+	// Microsoft Remote Desktop Authentication is not a named Go ExtKeyUsage.
+	rdpAuth := asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 54, 1, 2}
+	for _, oid := range leaf.UnknownExtKeyUsage {
+		if oid.Equal(rdpAuth) {
+			return nil
+		}
+	}
+	return errors.New("сертификат RDP-прокси не разрешает серверную аутентификацию TLS или RDP")
 }
 
 type NativeProfile struct {
@@ -232,6 +272,17 @@ func (b *Broker) nativePeer(ctx context.Context, s *nativeSession, auth rdpfile.
 		return true
 	}
 	defer in.Close()
+	// Once authenticated, EOF revokes the worker and lets it send the RDP
+	// disconnect sequence. Keep a hard bound even if the transport stalls.
+	cmd.Cancel = func() error {
+		select {
+		case <-established:
+			return in.Close()
+		default:
+			return cmd.Process.Kill()
+		}
+	}
+	cmd.WaitDelay = 350 * time.Millisecond
 	if err := cmd.Start(); err != nil {
 		return true
 	}

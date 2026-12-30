@@ -16,14 +16,16 @@ parser.add_argument("url")
 parser.add_argument("desktop")
 parser.add_argument("role", choices=["control", "view"])
 parser.add_argument("--web-ca", required=True, type=Path)
-parser.add_argument("--proxy-cert", required=True, type=Path, help="Trusted proxy leaf certificate (PEM)")
+parser.add_argument("--proxy-cert", type=Path, help="Pin a test leaf (PEM) instead of checking system trust")
 args = parser.parse_args()
 target = urllib.parse.urlsplit(args.url)
 assert target.scheme == 'https' and target.hostname and not target.username
 assert target.path in ('', '/') and not target.query and not target.fragment
 origin = "https://" + target.netloc
-cert = ssl.PEM_cert_to_DER_cert(args.proxy_cert.read_text())
-pin = hashlib.sha256(cert).hexdigest()
+certificate = "/cert:deny"
+if args.proxy_cert:
+    cert = ssl.PEM_cert_to_DER_cert(args.proxy_cert.read_text())
+    certificate = "/cert:fingerprint:sha256:" + hashlib.sha256(cert).hexdigest()
 
 
 def request(path, status=200, *, login=False, post=False, source=origin):
@@ -43,7 +45,7 @@ def request(path, status=200, *, login=False, post=False, source=origin):
 def launch(code, security="nla"):
     # Never place the password in argv, the environment or the .rdp file.
     cmd = ["xfreerdp3", str(profile), "/auth-pkg-list:!kerberos,ntlm", "/sec:" + security,
-           "/cert:fingerprint:sha256:" + pin, "/size:1280x800", "/bpp:16",
+           certificate, "/size:1280x800", "/bpp:16",
            "/from-stdin:force", "/log-level:ERROR"]
     child = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, env={**os.environ, "HOME": str(root)})

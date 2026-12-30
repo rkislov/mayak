@@ -9,4 +9,5 @@ BOOL mayak_native_size(rdpSettings *target);
 BOOL mayak_native_events(rdpContext *target);
 BOOL mayak_native_frame(rdpContext *target, BOOL changed);
 void mayak_native_control(int allowed);
+void mayak_native_revoke(void);
 #endif

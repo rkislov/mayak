@@ -5,6 +5,8 @@ umask 077
 lab=$(mktemp -d)
 export GOCACHE=$(go env GOCACHE)
 export HOME=$lab DISPLAY=:91
+cc -Icmd/mayak-view test/desktop/native_bitmap.c -o "$lab/bitmap" $(pkg-config --cflags --libs freerdp3 winpr3)
+WLOG_LEVEL=ERROR "$lab/bitmap"
 go build -tags desktop -o "$lab/view" ./cmd/mayak-view
 go test -c -o "$lab/check" ./test/desktop
 src=$PWD
