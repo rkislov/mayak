@@ -30,7 +30,7 @@ func main() {
 	auth.Flags(flag.CommandLine, false)
 	flag.Parse()
 	if *version {
-		fmt.Println("Маяк 0.3.3")
+		fmt.Println("Маяк 0.3.4")
 		return
 	}
 	if flag.NArg() != 0 || *port < 1 || *port > 65535 {
@@ -80,6 +80,7 @@ func main() {
 		sso.Directory = manager
 		broker := &ad.Broker{Directory: manager, DomainAdmins: strings.Split(auth.Admins, ","), TLS: ad.WebTLS{Cert: *cert, Key: *key, SPN: auth.SPN, Keytab: auth.Keytab}}
 		defer broker.Close()
+		broker.StartSSHDelivery(ctx)
 		if err := broker.StartSSHMenu(ctx); err != nil {
 			log.Fatal(err)
 		}

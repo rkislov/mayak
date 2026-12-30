@@ -30,18 +30,16 @@
   const notices = setupSSHNotices({attached:()=>selection?.token ? selection.id : '',openRequest});
   function openRequest(item) {
     if (disposed || document.hidden) return;
-    if (item.kind==='approval') {
-      if (selection?.token && selection.id===item.session) {
-        load(selection);
-        el('review').scrollIntoView({block:'nearest'});
-      }
+    if (item.kind==='approval' && selection?.token && selection.id===item.session) {
+      load(selection);
+      el('review').scrollIntoView({block:'nearest'});
       return;
     }
     // Never dismiss another modal or interrupt an observer to follow a link.
     if (selection?.token || document.querySelector('dialog[open]:not(#ssh-audit)')) return;
     if (!root.open) root.showModal();
     root.querySelector('[data-ssh-audit="sessions"]').click();
-    requested = item.session;
+    requested = item;
     checking?.controller.abort();
     checking = null;
     refresh();
@@ -182,10 +180,10 @@
       summary.alerts = data.alerts;
       list();
       if (requested) {
-        const id = requested;
+        const {session:id,kind} = requested;
         requested = null;
         const entry = data.sessions?.find(e=>e.session===id);
-        if (entry && data.content[id] && data.reviews[id]==='waiting' && active.has(id)) {
+        if (entry && data.content[id] && (kind==='approval' || data.reviews[id]==='waiting') && active.has(id)) {
           select(entry);
           return;
         }

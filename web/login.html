@@ -28,7 +28,7 @@
      Маяк
     </div>
    </div>
-   <form id="login" method="post" action="/login" class="grid gap-4 px-3 sm:px-6 pt-6 pb-4 sm:pb-6">
+   <form id="login" method="post" class="grid gap-4 px-3 sm:px-6 pt-6 pb-4 sm:pb-6">
     <h1 class="text-xl font-semibold">Вход в локальную учётную запись</h1>
     {{if .Error}}<p class="bg-soft text-accent rounded-xl p-3 text-sm break-words" role="alert">{{.Error}}</p>{{end}}
     <label class="ad-label">Имя пользователя<input id="username" class="ad-field text-base" name="username" required autofocus autocomplete="username" spellcheck="false" autocapitalize="none"></label>

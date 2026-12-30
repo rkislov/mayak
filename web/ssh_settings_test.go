@@ -33,6 +33,9 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	request(admin, "PUT", "/api/users", localuser.Edit{Revision: users.Revision, Username: "reader", Password: password}, 200, nil)
 	reader := login("reader", password)
 	const inbox = "/api/ssh-audit/notices"
+	const delivery = "/api/ssh-audit/delivery"
+	request(reader, "GET", delivery, nil, 403, nil)
+	request(reader, "POST", delivery, ad.SSHContactEdit{Action: "start", Channel: "email"}, 403, nil)
 	request(reader, "GET", inbox, nil, 403, nil)
 	request(reader, "GET", "/ssh-notices.js", nil, 403, nil)
 	request(reader, "GET", settingsPath, nil, 403, nil)
@@ -123,6 +126,15 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	request(reader, "GET", "/ssh-audit.js", nil, 200, nil)
 	request(reader, "GET", "/ssh-notices.js", nil, 200, nil)
 	request(admin, "GET", inbox, nil, 403, nil)
+	request(admin, "GET", delivery, nil, 404, nil)
+	var channels ad.SSHChannels
+	request(reader, "GET", delivery, nil, 200, &channels)
+	if channels.Channels == nil || len(channels.Channels) > 0 {
+		t.Fatal("delivery enabled without server configuration")
+	}
+	request(reader, "POST", delivery, ad.SSHContactEdit{Action: "start", Channel: "email"}, 404, nil)
+	request(reader, "POST", delivery, map[string]string{"token_file": "ignored"}, 400, nil)
+	request(reader, "GET", delivery+"/"+strings.Repeat("a", 32), nil, 404, nil)
 	var snapshot sshNoticePage
 	request(reader, "GET", inbox, nil, 200, &snapshot)
 	if snapshot.Profile != "local:reader" || snapshot.Notices == nil || len(snapshot.Notices) != 0 || snapshot.Now.IsZero() {

@@ -52,7 +52,7 @@ func sshAuditRoutes(mux *http.ServeMux, b *ad.Broker) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 	}
-	read := func(route string, fn func(http.ResponseWriter, *http.Request, webauth.Identity)) {
+	authorized := func(route string, fn func(http.ResponseWriter, *http.Request, webauth.Identity)) {
 		mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
 			id, ok := webauth.Current(r)
 			w.Header().Set("Cache-Control", "no-store")
@@ -64,7 +64,7 @@ func sshAuditRoutes(mux *http.ServeMux, b *ad.Broker) {
 			fn(w, r, id)
 		})
 	}
-	read("GET /api/ssh-audit", func(w http.ResponseWriter, r *http.Request, id webauth.Identity) {
+	authorized("GET /api/ssh-audit", func(w http.ResponseWriter, r *http.Request, id webauth.Identity) {
 		summary, err := b.SSHAuditPage(id.Visitor, id.Admin, r.URL.Query().Get("before"))
 		if err != nil {
 			failure(w, err)
@@ -72,8 +72,43 @@ func sshAuditRoutes(mux *http.ServeMux, b *ad.Broker) {
 		}
 		json.NewEncoder(w).Encode(summary)
 	})
-	read("GET /api/ssh-audit/notices", sshNoticeHandler(b))
-	read("GET /api/ssh-audit/{session}", func(w http.ResponseWriter, r *http.Request, id webauth.Identity) {
+	authorized("GET /api/ssh-audit/notices", sshNoticeHandler(b))
+	authorized("GET /api/ssh-audit/delivery", func(w http.ResponseWriter, r *http.Request, id webauth.Identity) {
+		channels, err := b.SSHChannels(id.Visitor, id.Admin, id.Done())
+		if err != nil {
+			failure(w, err)
+			return
+		}
+		json.NewEncoder(w).Encode(channels)
+	})
+	authorized("GET /api/ssh-audit/delivery/{id}", func(w http.ResponseWriter, r *http.Request, id webauth.Identity) {
+		item, err := b.ResolveSSHNotice(id.Visitor, id.Admin, id.Done(), r.PathValue("id"))
+		if err != nil {
+			failure(w, err)
+			return
+		}
+		json.NewEncoder(w).Encode(item)
+	})
+	authorized("POST /api/ssh-audit/delivery", func(w http.ResponseWriter, r *http.Request, id webauth.Identity) {
+		var edit ad.SSHContactEdit
+		if !decode(w, r, &edit) {
+			return
+		}
+		err := b.EditSSHContact(r.Context(), id.Visitor, id.Admin, id.Done(), edit)
+		switch {
+		case err == nil:
+			json.NewEncoder(w).Encode(struct{}{})
+		case errors.Is(err, ad.ErrContact), errors.Is(err, ad.ErrConfirmation):
+			w.WriteHeader(422)
+		case errors.Is(err, ad.ErrSSHThrottle):
+			w.WriteHeader(429)
+		case errors.Is(err, ad.ErrConflict):
+			w.WriteHeader(409)
+		default:
+			failure(w, err)
+		}
+	})
+	authorized("GET /api/ssh-audit/{session}", func(w http.ResponseWriter, r *http.Request, id webauth.Identity) {
 		var after int64
 		if raw := r.URL.Query().Get("after"); raw != "" {
 			var err error

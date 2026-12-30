@@ -40,7 +40,7 @@ func WithDirectory(overview http.Handler, b *ad.Broker) http.Handler {
 		domainOnly := r.URL.Path == "/directory.js" || strings.HasPrefix(r.URL.Path, "/api/directory")
 		sshRead := id.SSHAuditor && r.Method == "GET" && (r.URL.Path == "/ssh-notices.js" || r.URL.Path == "/ssh-audit.js" || r.URL.Path == "/api/ssh-audit" ||
 			strings.HasPrefix(r.URL.Path, "/api/ssh-audit/") && r.URL.Path != "/api/ssh-audit/settings")
-		review := id.SSHAuditor && r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/api/ssh-audit/") && strings.HasSuffix(r.URL.Path, "/review")
+		review := id.SSHAuditor && r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/api/ssh-audit/") && (strings.HasSuffix(r.URL.Path, "/review") || r.URL.Path == "/api/ssh-audit/delivery")
 		if (!id.Admin && !sshRead && !review) || (localOnly && !id.Local) || (domainOnly && id.Local) {
 			http.Error(w, "Нет доступа к настройкам", 403)
 			return

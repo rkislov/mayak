@@ -49,7 +49,7 @@ func (n *sshNoticeSignal) notify() {
 	}
 }
 
-func (s *sshSession) notice(v Visitor, done <-chan struct{}) (SSHNotice, bool) {
+func (s *sshSession) notice(v Visitor, done <-chan struct{}, external bool) (SSHNotice, bool) {
 	g := s.review
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -62,7 +62,9 @@ func (s *sshSession) notice(v Visitor, done <-chan struct{}) (SSHNotice, bool) {
 	case g.done == nil:
 		n.Kind, n.Expires = "connection", g.until
 		n.ID = cardID("ssh-wait/" + s.rec.base.Session)
-	case g.live && g.reviewer == v && g.done == done && g.pending != nil && now.Before(g.pending.Expires):
+	// Additional auditors receive an advisory message only. The live
+	// inbox and the decision endpoint remain bound to the exact login.
+	case g.live && !reviewExpired(g.done) && (external || g.reviewer == v && g.done == done) && g.pending != nil && now.Before(g.pending.Expires):
 		n.Kind, n.Expires = "approval", g.pending.Expires
 		n.ID = cardID("ssh-approval/" + g.pending.ID)
 	default:
@@ -93,7 +95,7 @@ func (b *Broker) SSHNotices(v Visitor, admin bool, done <-chan struct{}) ([]SSHN
 	b.mu.Unlock()
 	result := []SSHNotice{}
 	for _, s := range active {
-		if n, ok := s.notice(v, done); ok {
+		if n, ok := s.notice(v, done, false); ok {
 			result = append(result, n)
 		}
 	}

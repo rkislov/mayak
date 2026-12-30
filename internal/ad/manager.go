@@ -126,6 +126,7 @@ type Manager struct {
 	sshAudit      *dbaudit.Store
 	sshSettings   atomic.Pointer[sshSettings]
 	reviewFactors sshFactors
+	delivery      *sshDelivery
 	publications  map[string]publication
 	// Serialize LDAP and persistence, never block serving current decisions
 	// behind a slow network call. All published maps are immutable.
@@ -223,6 +224,9 @@ func newManager(c catalog, realm string) (*Manager, error) {
 	}
 	m.state.Settings = saved.Settings
 	if err := m.restoreSSHSettings(saved.SSHSettings); err != nil {
+		return nil, err
+	}
+	if err := m.loadSSHDelivery(); err != nil {
 		return nil, err
 	}
 	if err := m.openAudit(); err != nil {

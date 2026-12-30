@@ -21,6 +21,7 @@ import (
 
 	"github.com/rkislov/mayak/internal/dbeaver"
 	"github.com/rkislov/mayak/internal/sshgate"
+	"github.com/rkislov/mayak/internal/sshnotify"
 	"github.com/rkislov/mayak/internal/target"
 	"golang.org/x/crypto/ssh"
 )
@@ -28,16 +29,17 @@ import (
 // Only the deployment configuration may choose the executable, trust roots,
 // outbound destinations and local ports. Browsers supply no filesystem paths.
 type Publisher struct {
-	DBeaver      *dbeaver.Config `json:"dbeaver,omitempty"`
-	SSHAudit     *SSHAuditConfig `json:"ssh_audit,omitempty"`
-	Audit        AuditConfig     `json:"audit,omitempty"`
-	Native       *NativeConfig   `json:"native,omitempty"`
-	DB           *DBConfig       `json:"db,omitempty"`
-	SSH          *SSHConfig      `json:"ssh,omitempty"`
-	Binary       string          `json:"binary,omitempty"`
-	KeyFile      string          `json:"key_file"`
-	Ports        []int           `json:"ports,omitempty"`
-	Destinations []destination   `json:"destinations"`
+	SSHNotifications *sshnotify.Config `json:"ssh_notifications,omitempty"`
+	DBeaver          *dbeaver.Config   `json:"dbeaver,omitempty"`
+	SSHAudit         *SSHAuditConfig   `json:"ssh_audit,omitempty"`
+	Audit            AuditConfig       `json:"audit,omitempty"`
+	Native           *NativeConfig     `json:"native,omitempty"`
+	DB               *DBConfig         `json:"db,omitempty"`
+	SSH              *SSHConfig        `json:"ssh,omitempty"`
+	Binary           string            `json:"binary,omitempty"`
+	KeyFile          string            `json:"key_file"`
+	Ports            []int             `json:"ports,omitempty"`
+	Destinations     []destination     `json:"destinations"`
 }
 type destination struct {
 	SSHPolicy *sshgate.Policy `json:"ssh_policy,omitempty"`

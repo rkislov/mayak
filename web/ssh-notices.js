@@ -143,6 +143,122 @@ function setupSSHNotices({attached, openRequest}) {
     replace(page.notices,true);
   }
 
+  const delivery = document.getElementById('ssh-delivery');
+  const routes = document.getElementById('ssh-delivery-routes');
+  const warning = document.getElementById('ssh-delivery-error');
+  let formController;
+  const deliveryURL = '/api/ssh-audit/delivery';
+  async function sendEdit(data,signal) {
+    const response = await fetch(deliveryURL,{
+      method:'POST',cache:'no-store',redirect:'error',headers:{'Content-Type':'application/json'},
+      signal:AbortSignal.any([signal,AbortSignal.timeout(12000)]),body:JSON.stringify(data)
+    });
+    if (response.status===401) signedOut();
+    if (response.ok) return;
+    throw new Error(response.status===422 ? (data.action==='confirm' ? 'Проверьте код или запросите новый.' : 'Проверьте адрес или номер чата.') :
+      response.status===409 ? 'Настройки изменились. Откройте уведомления заново.' :
+      response.status===429 ? 'Новый код можно запросить через минуту.' :
+      'Не удалось сохранить контакт или доставить код. Проверьте настройки и повторите попытку.');
+  }
+
+  function contact(item,bot,signal) {
+    const form = document.getElementById('ssh-delivery-row').content.firstElementChild.cloneNode(true);
+    const email = item.channel==='email';
+    const name = email ? 'Электронная почта' : 'Telegram';
+    const edit = form.querySelector('[data-edit]'), field = form.querySelector('input');
+    const status = form.querySelector('[role=status]'), action = form.querySelector('[type=button]');
+    const submit = form.querySelector('[type=submit]'), help = edit.querySelector('p');
+    form.dataset.channel = item.channel;
+    form.querySelector('strong').textContent = name;
+    let step = '', busy = false;
+    function show(next) {
+      step = next;
+      status.textContent = '';
+      form.querySelector('span').textContent = item.destination || '';
+      action.textContent = step==='remove' ? 'Подтвердить отключение' : step ? 'Отмена' : item.revision ? 'Отключить' : 'Подключить';
+      edit.hidden = !step || step==='remove';
+      field.disabled = edit.hidden;
+      field.value = '';
+      if (step==='remove') status.textContent = 'Удалить подтверждённый контакт и прекратить отправку?';
+      if (edit.hidden) return;
+      const code = step==='confirm';
+      field.type = !code && email ? 'email' : 'text';
+      field.inputMode = !code && email ? 'email' : 'numeric';
+      field.maxLength = code ? 8 : email ? 254 : 16;
+      field.placeholder = code ? 'Код из 8 цифр' : email ? 'name@example.org' : 'Числовой ID личного чата';
+      field.setAttribute('aria-label',code ? 'Код подтверждения · '+name : name);
+      help.textContent = code ? 'Код отправлен. Подтвердите контакт в течение пяти минут.' :
+        email ? 'На этот адрес придёт одноразовый код.' :
+          'Начните диалог с @'+bot+' в Telegram. Введите числовой ID личного чата с ботом. Группы не поддерживаются.';
+      submit.textContent = code ? 'Подтвердить' : 'Получить код';
+      field.focus();
+    }
+    async function apply() {
+      if (busy) return;
+      const data = {action:step,channel:item.channel,revision:item.revision};
+      if (step==='start') data.address = field.value.trim();
+      if (step==='confirm') data.code = field.value.trim();
+      busy = action.disabled = submit.disabled = true;
+      status.textContent = step==='start' ? 'Отправляем код…' : 'Сохраняем…';
+      try {
+        await sendEdit(data,signal);
+        if (signal.aborted) return;
+        if (step==='start') show('confirm');
+        else await loadChannels();
+      } catch (e) {
+        if (!signal.aborted) status.textContent = e instanceof TypeError || e instanceof DOMException ? 'Нет связи с сервером.' : e.message;
+      } finally { busy = action.disabled = submit.disabled = false; }
+    }
+    action.onclick = () => step==='remove' ? apply() : show(step ? '' : item.revision ? 'remove' : 'start');
+    form.onsubmit = e => { e.preventDefault(); if (!edit.hidden) apply(); };
+    show('');
+    return form;
+  }
+  function clearChannels() {
+    formController?.abort();
+    delivery.hidden = true;
+    routes.replaceChildren();
+    warning.textContent = '';
+  }
+  async function loadChannels() {
+    clearChannels();
+    const {signal} = formController = new AbortController();
+    try {
+      const r = await fetch(deliveryURL,{cache:'no-store',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(6000)])});
+      if (r.status===401) return signedOut();
+      if (!r.ok) throw new Error();
+      const data = await r.json();
+      if (!signal.aborted && data.channels?.length) {
+        routes.replaceChildren(...data.channels.map(item=>contact(item,data.bot,signal)));
+        delivery.hidden = false;
+      }
+    } catch {
+      if (signal.aborted) return;
+      delivery.hidden = false;
+      warning.textContent = 'Не удалось получить настройки доставки.';
+    }
+  }
+  async function follow() {
+    const match = /^#ssh-request=([a-f0-9]{32})$/.exec(location.hash);
+    if (!active || !match || document.hidden) return;
+    history.replaceState(null,'',location.pathname+location.search);
+    if (attached()) return;
+    try {
+      const r = await fetch(deliveryURL+'/'+match[1],{cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6000)});
+      if (!r.ok) throw new Error();
+      const n = await r.json();
+      if (active && n.id===match[1]) openRequest(n);
+    } catch {
+      if (active) {
+        el('open').click();
+        hint('Запрос завершён или больше недоступен. Проверьте текущий список.');
+      }
+    }
+  }
+  window.addEventListener('hashchange',follow);
+  document.addEventListener('visibilitychange',follow);
+  box.addEventListener('close',clearChannels);
+
   function stop() {
     if (!active) return;
     active = false;
@@ -200,6 +316,7 @@ function setupSSHNotices({attached, openRequest}) {
     preferences();
     render();
     box.showModal();
+    loadChannels();
   };
   el('close').onclick = () => box.close();
   window.addEventListener('pagehide',stop);
@@ -212,6 +329,7 @@ function setupSSHNotices({attached, openRequest}) {
       preferences();
       render();
       connect();
+      follow();
     },
     stop
   };

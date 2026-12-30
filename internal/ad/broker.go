@@ -32,6 +32,7 @@ type Broker struct {
 	sshActive    map[string]*sshSession
 	sshNotices   sshNoticeSignal
 	stopMenu     context.CancelFunc
+	stopDelivery context.CancelFunc
 	db           map[string]*dbSession
 	dbWG         sync.WaitGroup
 }
@@ -227,6 +228,9 @@ func (b *Broker) Reconcile() {
 func (b *Broker) Close() {
 	b.mu.Lock()
 	b.closed = true
+	if b.stopDelivery != nil {
+		b.stopDelivery()
+	}
 	if b.stopMenu != nil {
 		b.stopMenu()
 	}
