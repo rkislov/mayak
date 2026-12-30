@@ -3,12 +3,15 @@ package web
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"image/jpeg"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/rkislov/mayak/internal/ad"
 	"github.com/rkislov/mayak/internal/dbaudit"
 	"github.com/rkislov/mayak/internal/dbeaver"
+	"github.com/rkislov/mayak/internal/dbgate"
 	"github.com/rkislov/mayak/internal/localuser"
 )
 
@@ -66,7 +70,7 @@ func TestDBPortalDBeaver(t *testing.T) {
 				t.Fatal("missing desktop")
 			}
 			path := "/api/desktops/" + cards[0].ID + "/db/dbeaver"
-			ctx, cancel := context.WithTimeout(t.Context(), 115*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 			defer cancel()
 			c, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(srv.URL, "https")+path, &websocket.DialOptions{HTTPClient: user, HTTPHeader: http.Header{"Origin": {srv.URL}}})
 			if err != nil {
@@ -75,6 +79,7 @@ func TestDBPortalDBeaver(t *testing.T) {
 			defer c.CloseNow()
 			c.SetReadLimit(4 << 20)
 			write := func(v any) {
+				t.Helper()
 				if err := wsjson.Write(ctx, c, v); err != nil {
 					t.Fatal(err)
 				}
@@ -102,60 +107,131 @@ func TestDBPortalDBeaver(t *testing.T) {
 				request(admin, "GET", "/api/db-audit/"+id, nil, 200, &page)
 				return page.Events
 			}
-			var connected time.Time
-			sent := false
-			for i := 0; ; i++ {
-				kind, frame, err := c.Read(ctx)
-				if err != nil || kind != websocket.MessageBinary {
-					t.Fatal("desktop closed without query result", err)
-				}
-				if i%2 != 0 {
-					continue
-				}
-				img, err := jpeg.DecodeConfig(bytes.NewReader(frame))
-				if err != nil || img.Width != 1280 || img.Height != 800 {
-					t.Fatal("invalid desktop frame")
-				}
-				logins, rows := 0, 0
-				for _, e := range events() {
-					if e.Kind == "login" && e.Status == "ok" {
-						logins++
+			// Read continuously, including while typing. Otherwise the server
+			// cannot drain its input queue while blocked on a large desktop frame.
+			var connectionY atomic.Int32
+			stopped := make(chan error, 1)
+			go func() {
+				for {
+					kind, frame, err := c.Read(ctx)
+					if err != nil {
+						stopped <- err
+						return
 					}
-					if e.Kind == "reply" && e.Status == "ok" && bytes.Contains(e.Data, []byte("Маяк")) {
-						rows = e.Rows
+					img, err := jpeg.Decode(bytes.NewReader(frame))
+					if kind != websocket.MessageBinary || err != nil || img.Bounds().Dx() != 1280 || img.Bounds().Dy() != 800 {
+						stopped <- errors.New("invalid desktop frame")
+						return
 					}
-				}
-				if sent && rows == 3 {
-					break
-				}
-				if logins >= 2 && connected.IsZero() {
-					connected = time.Now()
-				}
-				if connected.IsZero() || time.Since(connected) < 4*time.Second || sent {
-					continue
-				}
-				sent = true
-				for _, action := range []string{"down", "up"} {
-					write(dbeaver.Input{Type: action, X: 504, Y: 164, Button: 1})
-				}
-				key := func(code string) {
-					for _, action := range []string{"keyDown", "keyUp"} {
-						write(dbeaver.Input{Type: action, Code: code})
+					// The toolbar wraps during startup on some machines. Locate the
+					// green connection badge in the actual frame, not the search box.
+					for _, y := range []int32{189, 220} {
+						green := 0
+						for dy := -3; dy <= 7; dy++ {
+							for x := 26; x < 37; x++ {
+								r, g, b, _ := img.At(x, int(y)+dy).RGBA()
+								if g > r+20*257 && g > b+20*257 {
+									green++
+								}
+							}
+						}
+						if green >= 5 {
+							connectionY.Store(y)
+						}
 					}
 				}
-				for _, r := range "SELECT NAME FROM ITEMS ORDER BY ID" {
-					code := "Key" + string(r)
-					if r == ' ' {
-						code = "Space"
+			}()
+			await := func(label string, match func(string, dbgate.Result) bool) {
+				t.Helper()
+				tick := time.NewTicker(400 * time.Millisecond)
+				defer tick.Stop()
+				start := time.Now()
+				for {
+					select {
+					case <-ctx.Done():
+						t.Fatal("timeout waiting for", label)
+					case err := <-stopped:
+						t.Fatal("desktop closed waiting for", label, err)
+					case <-tick.C:
 					}
-					key(code)
-					time.Sleep(time.Millisecond * 45)
+					if label != "current" && time.Since(start) > 30*time.Second {
+						t.Fatal("no reply for", label)
+					}
+					pending := map[uint32]string{}
+					for _, e := range events() {
+						if e.Kind == "client" {
+							var data struct{ Metadata dbgate.MetadataRequest }
+							if json.Unmarshal(e.Data, &data) == nil {
+								pending[e.Channel] = data.Metadata.Kind
+							}
+						}
+						if e.Kind == "reply" {
+							var result dbgate.Result
+							if e.Status == "ok" && json.Unmarshal(e.Data, &result) == nil && match(pending[e.Channel], result) {
+								t.Log("verified", label)
+								return
+							}
+							delete(pending, e.Channel)
+						}
+					}
 				}
-				key("Escape")
-				write(dbeaver.Input{Type: "keyDown", Code: "ControlLeft"})
-				key("Enter")
-				write(dbeaver.Input{Type: "keyUp", Code: "ControlLeft"})
 			}
+			metadata := func(name string, minRows int) {
+				t.Helper()
+				await(name, func(kind string, r dbgate.Result) bool {
+					return kind == name && r.Tag == "METADATA" && len(r.Rows) >= minRows
+				})
+			}
+			click := func(x, y int) {
+				write(dbeaver.Input{Type: "move", X: x, Y: y})
+				time.Sleep(90 * time.Millisecond)
+				write(dbeaver.Input{Type: "down", X: x, Y: y, Button: 1})
+				time.Sleep(70 * time.Millisecond)
+				write(dbeaver.Input{Type: "up", X: x, Y: y, Button: 1})
+			}
+			metadata("current", 1)
+			time.Sleep(4 * time.Second)
+			key := func(code string) {
+				for _, action := range []string{"keyDown", "keyUp"} {
+					write(dbeaver.Input{Type: action, Code: code})
+				}
+			}
+			// The analyst has one catalog, schema and table. Use keyboard
+			// expansion so we don't depend on the GTK arrow hitboxes. F5 asks
+			// the generic driver for metadata across the selected schema.
+			y := int(connectionY.Load())
+			if y == 0 {
+				t.Fatal("no connected database in navigator")
+			}
+			click(74, y)
+			for i := 0; i < 7; i++ {
+				time.Sleep(850 * time.Millisecond)
+				key("ArrowRight")
+			}
+			metadata("schemas", 1)
+			metadata("tables", 2)
+			time.Sleep(time.Second)
+			key("F5")
+			metadata("columns", 2)
+			metadata("primary", 1)
+			metadata("indexes", 1)
+			time.Sleep(time.Second)
+			click(504, 164)
+			for _, r := range "SELECT NAME FROM ITEMS ORDER BY ID" {
+				code := "Key" + string(r)
+				if r == ' ' {
+					code = "Space"
+				}
+				key(code)
+				time.Sleep(time.Millisecond * 45)
+			}
+			key("Escape")
+			write(dbeaver.Input{Type: "keyDown", Code: "ControlLeft"})
+			key("Enter")
+			write(dbeaver.Input{Type: "keyUp", Code: "ControlLeft"})
+			await("SQL result", func(_ string, r dbgate.Result) bool {
+				return len(r.Rows) == 3 && len(r.Rows[0]) == 1 && r.Rows[0][0] != nil && *r.Rows[0][0] == "Маяк"
+			})
 			request(admin, "POST", "/api/db-audit/"+id+"/stop", struct{}{}, 204, nil)
 			for end := time.Now().Add(20 * time.Second); ; time.Sleep(150 * time.Millisecond) {
 				page := events()

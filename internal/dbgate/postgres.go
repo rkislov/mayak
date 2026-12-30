@@ -229,7 +229,7 @@ func (p *pgWire) run(portal pgPortal, exec *pg.Execute) error {
 	}
 	tag := r.Tag
 	switch tag {
-	case "", "SELECT":
+	case "", "SELECT", metadataTag:
 		tag = fmt.Sprintf("SELECT %d", len(r.Rows))
 	case "INSERT":
 		tag = fmt.Sprintf("INSERT 0 %d", r.Affected)

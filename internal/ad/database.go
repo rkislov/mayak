@@ -33,8 +33,9 @@ type DBAdmission struct {
 // JDBC can open independent connections within one desktop. Neither a
 // refusal nor an audit event may inherit another connection's transaction.
 type dbChannel struct {
-	number uint32
-	inTx   atomic.Bool
+	number  uint32
+	elapsed func() time.Duration // DBeaver recording timeline
+	inTx    atomic.Bool
 }
 
 type dbSession struct {
@@ -310,6 +311,11 @@ type checkedDB struct {
 }
 
 func (c *checkedDB) Query(ctx context.Context, sql string, args ...any) (dbgate.Result, error) {
+	return c.execute(ctx, func() error { return c.s.commandOn(c.ch, "query", sql, args...) },
+		func() (dbgate.Result, error) { return c.Session.Query(ctx, sql, args...) })
+}
+
+func (c *checkedDB) execute(ctx context.Context, record func() error, run func() (dbgate.Result, error)) (dbgate.Result, error) {
 	s := c.s
 	s.activity.Lock()
 	defer s.activity.Unlock()
@@ -317,7 +323,7 @@ func (c *checkedDB) Query(ctx context.Context, sql string, args ...any) (dbgate.
 		s.cancel()
 		return dbgate.Result{}, ErrHidden
 	}
-	if err := s.commandOn(c.ch, "query", sql, args...); err != nil {
+	if err := record(); err != nil {
 		return dbgate.Result{Transaction: c.ch.inTx.Load()}, err
 	}
 	if _, ok := s.current(); !ok {
@@ -325,7 +331,7 @@ func (c *checkedDB) Query(ctx context.Context, sql string, args ...any) (dbgate.
 		return dbgate.Result{}, ErrHidden
 	}
 	start := time.Now()
-	r, err := c.Session.Query(ctx, sql, args...)
+	r, err := run()
 	c.ch.inTx.Store(r.Transaction)
 	if e := s.replyOn(c.ch, start, r, err); e != nil {
 		return dbgate.Result{}, dbgate.ErrClosed

@@ -17,7 +17,8 @@
   const actions = {click:'Щелчок',select:'Выделение',table:'Выбор объекта',execute:'Запуск SQL',page:'Страница',
     begin:'Начало транзакции',commit:'Подтверждение',rollback:'Откат',cancel:'Отмена',scroll:'Прокрутка',edit:'Редактирование'};
   const statuses = {ok:'Успешно',denied:'Запрещено',error:'Ошибка',running:'Выполняется',unknown:'Исход неизвестен'};
-  const desc = e => e.kind === 'input' ? [inputs[e.data?.type] || 'Ввод',e.data?.code].filter(Boolean).join(' · ') :
+  const desc = e => e.kind === 'client' && e.data?.metadata ? e.message :
+    e.kind === 'reply' && e.data?.tag === 'METADATA' ? 'Ответ · метаданные' : e.kind === 'input' ? [inputs[e.data?.type] || 'Ввод',e.data?.code].filter(Boolean).join(' · ') :
     e.kind === 'ui' ? (actions[e.data?.action] || 'Действие') +
     (e.data?.index && ['table','page','select'].includes(e.data.action) ? ' №' + e.data.index : '') : kinds[e.kind] || e.kind;
   const dateTime = new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'medium'});
@@ -197,7 +198,7 @@
     video.src = path;
   }
   function seekVideo(e) {
-    if (e.kind !== 'input' || !Number.isSafeInteger(e.data?.ms) || e.data.ms < 0 || !video.hasAttribute('src')) return;
+    if ((e.kind !== 'input' && !e.data?.metadata) || !Number.isSafeInteger(e.data?.ms) || e.data.ms < 0 || !video.hasAttribute('src')) return;
     video.pause();
     function jump() {
       video.onloadedmetadata = null;
@@ -216,7 +217,7 @@
     const matches = current.matches = [];
     for (let i=0; i<frames.length; i++) {
       const e = frames[i].event;
-      if (!needle || [e.sql,e.data?.sql,e.message,e.rule,desc(e),statuses[e.status],stamp(e)].join(' ').toLowerCase().includes(needle)) matches.push(i);
+      if (!needle || [e.sql,e.data?.sql,e.data?.metadata?.schema,e.data?.metadata?.table,e.message,e.rule,desc(e),statuses[e.status],stamp(e)].join(' ').toLowerCase().includes(needle)) matches.push(i);
     }
     renderPage(reset ? 0 : current.start,!reset);
   }
@@ -328,9 +329,15 @@
     const box = el('audit-detail'), data = e.data || {};
     const fields = [stamp(e),'№' + e.seq,e.channel && 'JDBC ' + e.channel,desc(e),statuses[e.status],e.alert && 'Тревога',e.rule && 'Правило ' + e.rule];
     box.replaceChildren(make('p',fields.filter(Boolean).join(' · '),'font-medium text-accent'));
-    if (e.message && e.message !== data.tag) box.append(make('p',e.message));
+    if (e.message && e.message !== data.tag && e.message !== desc(e)) box.append(make('p',e.message));
     if (e.sql) box.append(make('strong','Шаблон SQL'),make('pre',e.sql));
     if (data.sql && data.sql !== e.sql) box.append(make('strong','SQL'),make('pre',data.sql));
+    if (data.metadata) {
+      const {schema,table,offset:start} = data.metadata;
+      const fields = ['Схема ' + (schema || 'любая'),'Объект ' + (table || 'любой'),'Смещение ' + start];
+      if (Number.isSafeInteger(data.ms)) fields.push('Время на записи ' + offset(data.ms));
+      box.append(make('p',fields.join(' · ')));
+    }
     if (data.params != null) box.append(make('strong','Параметры'),make('pre',JSON.stringify(data.params,null,2)));
     if (e.kind === 'ui') box.append(make('p','Координаты ' + data.x + ' × ' + data.y + ' из 1000'));
     if (e.kind === 'input') {

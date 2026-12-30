@@ -68,6 +68,7 @@ type dbSession struct {
 	my       *sql.Conn
 	control  bool
 	protocol string
+	database string
 	tx       bool
 }
 
@@ -98,7 +99,7 @@ func Open(ctx context.Context, t Target) (Session, error) {
 		return nil, errConnect
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: host}
-	s := &dbSession{protocol: t.Protocol, control: t.Control}
+	s := &dbSession{protocol: t.Protocol, database: t.Database, control: t.Control}
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()
 	switch t.Protocol {
@@ -240,6 +241,12 @@ func (s *dbSession) Query(ctx context.Context, text string, args ...any) (Result
 		return r, err
 	}
 	switch q.tag {
+	case "SHOW":
+		if s.my != nil {
+			// The parser allows only SHOW TABLES on MySQL. Keep its discovery
+			// policy identical to the SQL editor and private JDBC navigator.
+			q.text = "SELECT DISTINCT TABLE_NAME FROM information_schema.COLUMNS WHERE " + myReadable + " ORDER BY TABLE_NAME"
+		}
 	case "BEGIN":
 		if s.tx {
 			return r, errors.New("транзакция уже начата")
@@ -257,7 +264,11 @@ func (s *dbSession) Query(ctx context.Context, text string, args ...any) (Result
 			return r, errBeginRequired
 		}
 	}
-	return s.run(ctx, q, args, values)
+	r, err = s.run(ctx, q, args, values)
+	if err == nil && s.my != nil && q.tag == "SHOW" && len(r.Columns) == 1 {
+		r.Columns[0] = "Tables_in_" + s.database
+	}
+	return r, err
 }
 
 func textArgs(args []any) ([][]byte, error) {
@@ -466,8 +477,9 @@ func (s *dbSession) Tables(ctx context.Context) ([]Table, error) {
 	}
 	text := `SELECT table_schema, table_name,
 		CASE table_type WHEN 'VIEW' THEN 'view' ELSE 'table' END
-		FROM information_schema.tables
+		FROM information_schema.tables t
 		WHERE table_schema = DATABASE() AND table_type IN ('BASE TABLE','VIEW')
+		  AND EXISTS (SELECT 1 FROM information_schema.COLUMNS r WHERE ` + myReadable + ` AND r.TABLE_NAME=t.TABLE_NAME)
 		ORDER BY 1, 2 LIMIT 500`
 	if s.pg != nil {
 		// information_schema.tables omits materialized views. Unlike that

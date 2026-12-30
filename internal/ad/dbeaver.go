@@ -66,30 +66,35 @@ func (b *Broker) AuditVideo(admin, id string) (io.ReadSeekCloser, error) {
 	return video, nil
 }
 
-// Bootstrap the navigator with the same role-scoped catalog as the SQL
-// editor. JDBC metadata calls need neither raw catalog SQL nor broader grants.
-func (s *dbSession) desktopTables() ([]dbgate.Table, error) {
-	c, err := s.open(s.ctx)
-	if err != nil {
-		return nil, err
+var catalogLabels = map[string]string{
+	"current": "текущая схема", "schemas": "схемы", "tables": "таблицы и представления", "columns": "столбцы",
+	"indexes": "индексы", "primary": "первичные ключи", "imported": "внешние ключи", "exported": "ссылки на таблицу",
+}
+
+// Recheck authorization and record both sides of each request exactly like
+// SQL. Schema/table filters and returned values belong only in the full audit.
+func (c *checkedDB) Metadata(ctx context.Context, req dbgate.MetadataRequest) (dbgate.Result, error) {
+	catalog, ok := c.Session.(dbgate.MetadataSession)
+	if !ok || c.s.client() != "dbeaver" || catalogLabels[req.Kind] == "" {
+		return dbgate.Result{}, ErrHidden
 	}
-	defer c.Close()
-	tables, err := c.Tables(s.ctx)
-	if err != nil {
-		return nil, err
-	}
-	if _, ok := s.current(); !ok {
-		return nil, ErrHidden
-	}
-	if err = s.catalog(tables, ""); err != nil {
-		return nil, err
-	}
-	return tables, nil
+	return c.execute(ctx, func() error {
+		details := map[string]any{"metadata": req}
+		if c.ch.elapsed != nil {
+			details["ms"] = c.ch.elapsed().Milliseconds()
+		}
+		data, err := json.Marshal(details)
+		if err != nil {
+			return errAudit
+		}
+		return c.s.record(dbaudit.Event{Channel: c.ch.number, Kind: "client", Status: "ok", Tx: c.ch.inTx.Load(),
+			Message: "Метаданные · " + catalogLabels[req.Kind], Data: data})
+	}, func() (dbgate.Result, error) { return catalog.Metadata(ctx, req) })
 }
 
 // Issue a short-lived TLS identity for this private stdio bridge only. The
 // worker receives a public certificate, never the key or target credentials.
-func (s *dbSession) desktopLogin(tables []dbgate.Table) (dbgate.Login, []byte, error) {
+func (s *dbSession) desktopLogin() (dbgate.Login, []byte, error) {
 	var login dbgate.Login
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -108,9 +113,9 @@ func (s *dbSession) desktopLogin(tables []dbgate.Table) (dbgate.Login, []byte, e
 	if err != nil {
 		return login, nil, err
 	}
-	login = dbgate.Login{Protocol: s.event.Protocol, Database: s.event.Database, Control: s.control, Username: "mayak", Code: "internal",
+	login = dbgate.Login{Protocol: s.event.Protocol, Database: s.event.Database, Control: s.control, AllowMetadata: true, Username: "mayak", Code: "internal",
 		TLS: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}}
-	init, err := json.Marshal(map[string]any{"tables": tables, "protocol": login.Protocol, "database": login.Database,
+	init, err := json.Marshal(map[string]any{"protocol": login.Protocol, "database": login.Database,
 		"certificate": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))})
 	return login, init, err
 }
@@ -131,12 +136,7 @@ func (b *Broker) RunDBeaver(ctx context.Context, v Visitor, id string, done <-ch
 	}()
 	stop := context.AfterFunc(ctx, s.cancel)
 	defer stop()
-	tables, err := s.desktopTables()
-	if err != nil {
-		s.record(dbaudit.Event{Kind: "login", Status: "error", Alert: true})
-		return err
-	}
-	login, init, err := s.desktopLogin(tables)
+	login, init, err := s.desktopLogin()
 	if err != nil {
 		return s.videoFailure(err)
 	}
@@ -153,7 +153,7 @@ func (b *Broker) RunDBeaver(ctx context.Context, v Visitor, id string, done <-ch
 	}()
 	var next atomic.Uint32
 	serve := func(conn net.Conn) {
-		ch := &dbChannel{number: next.Add(1)}
+		ch := &dbChannel{number: next.Add(1), elapsed: rec.Elapsed}
 		channelLogin := login
 		channelLogin.Command = func(stage, sql string) error {
 			if _, ok := s.current(); !ok {

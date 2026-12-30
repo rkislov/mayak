@@ -292,7 +292,8 @@ func (m *mysqlWire) run(sql string, args []any, prepared bool) error {
 		}
 		return m.failure(1142, "42000", err.Error())
 	}
-	if !local && m.selectLimit > 0 && len(r.Rows) > m.selectLimit {
+	// JDBC statement row limits must not cut a catalog page short.
+	if !local && r.Tag != metadataTag && m.selectLimit > 0 && len(r.Rows) > m.selectLimit {
 		r.Rows = r.Rows[:m.selectLimit]
 		r.Truncated = true
 	}

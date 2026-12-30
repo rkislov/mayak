@@ -13,7 +13,19 @@ import (
 
 	"github.com/rkislov/mayak/internal/dbaudit"
 	"github.com/rkislov/mayak/internal/dbeaver"
+	"github.com/rkislov/mayak/internal/dbgate"
 )
+
+type desktopCatalog struct {
+	dbgate.Session
+	calls int
+}
+
+func (d *desktopCatalog) Metadata(context.Context, dbgate.MetadataRequest) (dbgate.Result, error) {
+	d.calls++
+	name := "test_column"
+	return dbgate.Result{Tag: "METADATA", Columns: []string{"column"}, Rows: [][]*string{{&name}}}, nil
+}
 
 func TestDBeaverGrantAndArchive(t *testing.T) {
 	base, spec := dbFixture(t, "postgres")
@@ -72,12 +84,12 @@ func TestDBeaverGrantAndArchive(t *testing.T) {
 	if _, err = issue(); !errors.Is(err, ErrCapacity) {
 		t.Fatal("duplicate desk")
 	}
-	account, init, err := s.desktopLogin(nil)
-	if err != nil || account.Control || account.Username == spec.User || strings.Contains(string(init), secret) || strings.Contains(string(init), spec.Target) || strings.Contains(string(init), "PRIVATE KEY") {
+	account, init, err := s.desktopLogin()
+	if err != nil || !account.AllowMetadata || account.Control || account.Username == spec.User || strings.Contains(string(init), secret) || strings.Contains(string(init), spec.Target) || strings.Contains(string(init), "PRIVATE KEY") {
 		t.Fatal("unsafe login", err)
 	}
 	var bootstrap map[string]string
-	if json.Unmarshal(init, &bootstrap) != nil || len(bootstrap) != 4 || bootstrap["database"] != spec.Database {
+	if json.Unmarshal(init, &bootstrap) != nil || len(bootstrap) != 3 || bootstrap["database"] != spec.Database {
 		t.Fatal("invalid configuration")
 	}
 	block, _ := pem.Decode([]byte(bootstrap["certificate"]))
@@ -109,6 +121,25 @@ func TestDBeaverGrantAndArchive(t *testing.T) {
 	if err != nil || len(history) != 2 || !history[0].Tx || history[1].Tx || history[0].Channel != 1 || history[1].Channel != 2 {
 		t.Fatal("crossed JDBC transactions", err)
 	}
+	second.elapsed = func() time.Duration { return 325 * time.Millisecond }
+	catalog := &desktopCatalog{}
+	cdb := &checkedDB{Session: catalog, s: s, ch: second}
+	req := dbgate.MetadataRequest{Kind: "columns", Schema: "public", Table: "test_table"}
+	if r, err := cdb.Metadata(t.Context(), req); err != nil || len(r.Rows) != 1 {
+		t.Fatal("metadata lookup", err)
+	}
+	for _, admin := range []string{"local:other", "local:auditor"} {
+		events, e := b.AuditEvents(admin, s.event.Session, 4)
+		if e != nil || len(events) != 2 || events[0].Kind != "client" || events[1].Kind != "reply" || events[0].Channel != 2 || events[1].Channel != 2 {
+			t.Fatal("metadata audit", e)
+		}
+		raw, _ := json.Marshal(events)
+		for _, sensitive := range []string{"test_table", "test_column", `"ms":325`} {
+			if strings.Contains(string(raw), sensitive) != (admin == "local:auditor") {
+				t.Error("wrong catalog access", admin)
+			}
+		}
+	}
 	grant("control")
 	select {
 	case <-s.ctx.Done():
@@ -117,6 +148,9 @@ func TestDBeaverGrantAndArchive(t *testing.T) {
 	}
 	if _, ok := s.current(); ok {
 		t.Fatal("revoked query")
+	}
+	if _, e := cdb.Metadata(t.Context(), req); !errors.Is(e, ErrHidden) || catalog.calls != 1 {
+		t.Fatal("revoked metadata access", e)
 	}
 	if err = s.record(dbaudit.Event{Kind: "video", Status: "ok"}); err != nil {
 		t.Fatal("closed before video finalization", err)

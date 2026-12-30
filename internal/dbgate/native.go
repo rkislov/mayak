@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"time"
 )
 
@@ -138,6 +139,16 @@ func (n *nativeConn) authenticate(user, database, code string) error {
 func (n *nativeConn) query(sql string, args ...any) (Result, error) {
 	if err := n.ctx.Err(); err != nil {
 		return Result{}, err
+	}
+	if n.login.AllowMetadata && strings.HasPrefix(sql, metadataPrefix) {
+		m, valid := parseMetadata(sql)
+		session, ok := n.session.(MetadataSession)
+		if len(args) != 0 || !valid || !ok {
+			return Result{Transaction: n.tx}, n.denied(sql, errPolicy)
+		}
+		r, err := session.Metadata(n.ctx, m)
+		n.tx = r.Transaction
+		return r, err
 	}
 	if err := Check(n.login.Protocol, n.login.Control, sql); err != nil {
 		return Result{Transaction: n.tx}, n.denied(sql, err)

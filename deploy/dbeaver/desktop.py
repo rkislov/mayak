@@ -207,12 +207,6 @@ def controls(display):
 
 def launch(config, port):
     db = config["database"]
-    with open("/tmp/tables.tsv", "w", encoding="utf-8") as file:
-        print(db, file=file)
-        for table in config["tables"] or []:
-            fields = (table["schema"], table["name"], table["kind"])
-            if all(field.isprintable() for field in fields):
-                print(*fields, sep="\t", file=file)
     Path("/tmp/ca.pem").write_text(config["certificate"])
     if config["protocol"] == "postgres":
         jar = "postgresql-42.7.7.jar"

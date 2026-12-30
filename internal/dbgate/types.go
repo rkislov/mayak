@@ -34,6 +34,7 @@ type Login struct {
 	// ("client") and requests rejected before execution ("denied").
 	// SQL is untrusted and may contain secrets. Use Inspect before logging.
 	Command                            func(stage, sql string) error
+	AllowMetadata                      bool // private DBeaver bridge only
 	Denied                             func()
 	Control                            bool
 	Protocol, Database, Username, Code string
