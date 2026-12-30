@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/rkislov/mayak/internal/ad"
+	"github.com/rkislov/mayak/internal/localuser"
 	"github.com/rkislov/mayak/internal/webauth"
 )
 
@@ -22,7 +23,7 @@ func admin(r *http.Request) bool {
 func WithDirectory(overview http.Handler, b *ad.Broker) http.Handler {
 	api := directoryAPI(b)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/portal.js" || strings.HasPrefix(r.URL.Path, "/api/desktops") {
+		if r.URL.Path == "/portal.js" || r.URL.Path == "/terminal.js" || r.URL.Path == "/xterm.min.js" || strings.HasPrefix(r.URL.Path, "/api/desktops") {
 			if _, ok := webauth.Current(r); !ok {
 				w.WriteHeader(403)
 				return
@@ -30,12 +31,15 @@ func WithDirectory(overview http.Handler, b *ad.Broker) http.Handler {
 			api.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path != "/connections.js" && r.URL.Path != "/directory.js" && !strings.HasPrefix(r.URL.Path, "/api/") {
+		if r.URL.Path != "/connections.js" && r.URL.Path != "/directory.js" && r.URL.Path != "/users.js" && !strings.HasPrefix(r.URL.Path, "/api/") {
 			overview.ServeHTTP(w, r)
 			return
 		}
-		if !admin(r) {
-			http.Error(w, "Нет доступа к настройкам AD", 403)
+		id, _ := webauth.Current(r)
+		localOnly := r.URL.Path == "/users.js" || strings.HasPrefix(r.URL.Path, "/api/users")
+		domainOnly := r.URL.Path == "/directory.js" || strings.HasPrefix(r.URL.Path, "/api/directory")
+		if !admin(r) || (localOnly && !id.Local) || (domainOnly && id.Local) {
+			http.Error(w, "Нет доступа к настройкам", 403)
 			return
 		}
 		api.ServeHTTP(w, r)
@@ -48,7 +52,7 @@ func directoryAPI(b *ad.Broker) http.Handler {
 		m = b.Directory
 	}
 	mux := http.NewServeMux()
-	for _, file := range []string{"directory.js", "portal.js", "connections.js"} {
+	for _, file := range []string{"directory.js", "portal.js", "connections.js", "users.js", "terminal.js", "xterm.min.js"} {
 		mux.Handle("GET /"+file, http.FileServerFS(assets))
 	}
 	write := func(w http.ResponseWriter, data any) {
@@ -57,7 +61,7 @@ func directoryAPI(b *ad.Broker) http.Handler {
 	}
 	failure := func(w http.ResponseWriter, err error) {
 		code := 422
-		if errors.Is(err, ad.ErrBusy) || errors.Is(err, ad.ErrConflict) {
+		if errors.Is(err, ad.ErrBusy) || errors.Is(err, ad.ErrConflict) || errors.Is(err, localuser.ErrConflict) {
 			code = 409
 		}
 		http.Error(w, err.Error(), code)
@@ -94,20 +98,62 @@ func directoryAPI(b *ad.Broker) http.Handler {
 		}
 		write(w, map[string]int{"port": port})
 	})
-	mux.HandleFunc("GET /api/connections", func(w http.ResponseWriter, r *http.Request) { write(w, m.Inventory()) })
+	sshRoutes(mux, b)
+	users := func(w http.ResponseWriter, r *http.Request) {
+		id, _ := webauth.Current(r)
+		if !id.Admin || !id.Local || m.Local == nil {
+			w.WriteHeader(403)
+			return
+		}
+		if r.Method == "PUT" {
+			var e localuser.Edit
+			if !decode(w, r, &e) {
+				return
+			}
+			if err := m.EditLocal(e); err != nil {
+				failure(w, err)
+				return
+			}
+			b.Reconcile()
+			log.Printf("Локальная учётная запись · администратор %q, пользователь %q, удаление %t", id.Principal, e.Username, e.Remove)
+		}
+		write(w, struct {
+			localuser.List
+			Targets []ad.LocalTarget `json:"targets"`
+			Self    string           `json:"self"`
+		}{m.Local.List(), m.LocalTargets(), id.Visitor.ObjectID})
+	}
+	mux.HandleFunc("GET /api/users", users)
+	mux.HandleFunc("PUT /api/users", users)
+	inventory := func(w http.ResponseWriter, r *http.Request) {
+		id, _ := webauth.Current(r)
+		if id.Local {
+			write(w, m.LocalInventory())
+			return
+		}
+		write(w, m.Inventory())
+	}
+	mux.HandleFunc("GET /api/connections", inventory)
 	mux.HandleFunc("PUT /api/connections", func(w http.ResponseWriter, r *http.Request) {
 		var e ad.Edit
 		if !decode(w, r, &e) {
 			return
+		}
+		id, _ := webauth.Current(r)
+		if id.Local {
+			_, original := m.LocalInventory().Entries[e.Original]
+			if e.Original != "" && !original || !e.Remove && e.Spec.Protocol != "ssh" {
+				w.WriteHeader(403)
+				return
+			}
 		}
 		if err := m.Edit(r.Context(), e); err != nil {
 			failure(w, err)
 			return
 		}
 		b.Reconcile()
-		id, _ := webauth.Current(r)
 		log.Printf("Изменение подключения. Администратор %q, прежний стол %q, удаление %t, новый стол %q", id.Principal, e.Original, e.Remove, e.Spec.Key())
-		write(w, m.Inventory())
+		inventory(w, r)
 	})
 	mux.HandleFunc("GET /api/directory", func(w http.ResponseWriter, r *http.Request) { write(w, m.State()) })
 	edit := func(w http.ResponseWriter, r *http.Request) {

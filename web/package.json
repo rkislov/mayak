@@ -1,9 +1,14 @@
 {
   "devDependencies": {
     "@tailwindcss/cli": "4.3.5",
+    "esbuild": "0.28.2",
     "tailwindcss": "4.3.5"
   },
   "scripts": {
-    "build": "tailwindcss -i input.css -o mayak.css --minify"
+    "build": "node build-terminal.js && tailwindcss -i input.css -o mayak.css --minify"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0"
   }
 }

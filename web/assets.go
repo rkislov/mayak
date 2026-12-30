@@ -3,6 +3,7 @@ package web
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"embed"
 	"fmt"
@@ -16,7 +17,7 @@ import (
 	"github.com/rkislov/mayak/internal/webauth"
 )
 
-//go:embed index.html account.html mayak.css theme.js desktop.html desktop.js directory.html directory.js portal.html portal.js connections.html connections.js
+//go:embed users.html users.js index.html account.html login.html mayak.css theme.js desktop.html desktop.js directory.html directory.js portal.html portal.js connections.html connections.js terminal.js xterm.min.js
 var assets embed.FS
 
 func valid(theme string) bool {
@@ -24,6 +25,14 @@ func valid(theme string) bool {
 }
 
 var account = template.Must(template.ParseFS(assets, "account.html"))
+var login = template.Must(template.ParseFS(assets, "login.html"))
+
+func LoginPage(w http.ResponseWriter, kerberos bool, message string) {
+	login.Execute(w, struct {
+		Kerberos bool
+		Error    string
+	}{kerberos, message})
+}
 
 func withAccount(r *http.Request, page string) string {
 	id, ok := webauth.Current(r)
@@ -47,6 +56,9 @@ func Preview(dir, profile string) http.Handler {
 		if id, ok := webauth.Current(r); ok {
 			user = id.Profile()
 			base = filepath.Join(dir, "kerberos")
+			if id.Local {
+				base = filepath.Join(dir, "local")
+			}
 		}
 		return filepath.Join(base, fmt.Sprintf("%x.theme", sha256.Sum256([]byte(user))))
 	}
@@ -65,16 +77,29 @@ func Preview(dir, profile string) http.Handler {
 		html := string(page)
 		id, _ := webauth.Current(r)
 		if id.Managed {
-			file, title := "portal.html", "Мои рабочие столы"
+			file, title := "portal.html", "Мои подключения"
 			switch r.URL.Path {
 			case "/directory":
 				file, title = "directory.html", "Active Directory"
 			case "/connections":
 				file, title = "connections.html", "Подключения"
+			case "/users":
+				file, title = "users.html", "Пользователи"
 			}
 			fragment, _ := assets.ReadFile(file)
 			head, _, _ := strings.Cut(html, "<!--overview-->")
 			html = strings.Replace(head, "Маяк · Обзор", "Маяк · "+title, 1) + string(fragment)
+			if file == "portal.html" {
+				// Only the portal needs xterm's per-session sizing and colour styles.
+				nonce := rand.Text()
+				const csp = "Content-Security-Policy"
+				styles := "style-src 'self' 'nonce-" + nonce + "'; connect-src 'self' wss://" + r.Host
+				if base := w.Header().Get(csp); base != "" {
+					styles = base + "; " + styles
+				}
+				w.Header().Set(csp, styles)
+				html = strings.Replace(html, `id="terminal-runtime"`, `id="terminal-runtime" nonce="`+nonce+`"`, 1)
+			}
 			if id.Admin {
 				html = strings.Replace(html, "<!--manage-->", `<a class="choice ad-primary" id="manage" href="/connections">Подключения →</a>`, 1)
 			}
@@ -89,7 +114,8 @@ func Preview(dir, profile string) http.Handler {
 	}
 	mux.HandleFunc("GET /{$}", render)
 	adminPage := func(w http.ResponseWriter, r *http.Request) {
-		if !admin(r) {
+		id, _ := webauth.Current(r)
+		if !admin(r) || (r.URL.Path == "/users" && !id.Local) || (r.URL.Path == "/directory" && id.Local) {
 			http.NotFound(w, r)
 			return
 		}
@@ -97,6 +123,7 @@ func Preview(dir, profile string) http.Handler {
 	}
 	mux.HandleFunc("GET /directory", adminPage)
 	mux.HandleFunc("GET /connections", adminPage)
+	mux.HandleFunc("GET /users", adminPage)
 	mux.HandleFunc("PUT /theme", func(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 5))
 		if err != nil || !valid(string(data)) {

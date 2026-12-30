@@ -30,6 +30,7 @@ for (const input of themes) {
 function signedOut() {
   const panel = document.querySelector('#signed-out');
   if (!panel) return;
+  document.dispatchEvent(new Event('signedout'));
   document.title = 'Маяк · Выход';
   document.body.replaceChildren(panel.content.cloneNode(true));
 }

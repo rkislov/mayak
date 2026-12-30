@@ -1,0 +1,204 @@
+// Package sshgate connects authorized interactive terminals to pinned SSH hosts.
+package sshgate
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+const MaxDimension = 1000
+
+func ValidSize(cols, rows int) bool {
+	return cols > 0 && cols <= MaxDimension && rows > 0 && rows <= MaxDimension
+}
+
+var (
+	errSize    = errors.New("ssh: invalid terminal size")
+	ErrHostKey = errors.New("ssh: invalid or mismatched host key fingerprint")
+)
+
+// Target is selected by the caller from the managed inventory. Secret contains
+// the exact password bytes or an unencrypted private key for Auth "key".
+type Target struct {
+	Address, User, Auth, Fingerprint string
+	Secret                           []byte
+}
+
+// ValidFingerprint accepts canonical unpadded ssh.FingerprintSHA256 values.
+func ValidFingerprint(pin string) bool {
+	raw, ok := strings.CutPrefix(pin, "SHA256:")
+	if !ok || len(raw) != base64.RawStdEncoding.EncodedLen(sha256.Size) {
+		return false
+	}
+	// Even a strict base64 decoder skips CR and LF.
+	digest, err := base64.RawStdEncoding.Strict().DecodeString(raw)
+	return err == nil && len(digest) == sha256.Size
+}
+
+func clientConfig(t Target) (*ssh.ClientConfig, error) {
+	pin := t.Fingerprint
+	if !ValidFingerprint(pin) {
+		return nil, ErrHostKey
+	}
+	if t.Address == "" || t.User == "" || len(t.Secret) == 0 {
+		return nil, errors.New("ssh: incomplete target")
+	}
+	var auth ssh.AuthMethod
+	switch t.Auth {
+	case "password":
+		auth = ssh.Password(string(t.Secret))
+	case "key":
+		signer, err := ssh.ParsePrivateKey(t.Secret)
+		if err != nil {
+			return nil, errors.New("ssh: expected an unencrypted private key")
+		}
+		auth = ssh.PublicKeys(signer)
+	default:
+		return nil, errors.New("ssh: unsupported authentication method")
+	}
+	return &ssh.ClientConfig{
+		User: t.User,
+		Auth: []ssh.AuthMethod{auth},
+		// Prefer the Ed25519 host key documented for multi-key OpenSSH servers.
+		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384,
+			ssh.KeyAlgoECDSA521, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256},
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			if ssh.FingerprintSHA256(key) != pin {
+				return ErrHostKey
+			}
+			return nil
+		},
+	}, nil
+}
+
+// Shell combines the target's stdout and stderr into a single terminal stream.
+type Shell struct {
+	conn    net.Conn
+	session *ssh.Session
+	in      io.WriteCloser
+	out     *io.PipeReader
+	inputMu sync.Mutex
+	done    chan struct{}
+	status  int
+	err     error
+}
+
+// Open bounds setup (including PTY and shell requests) to 15 seconds. The
+// caller's context controls the whole lifetime of the resulting session.
+func Open(ctx context.Context, t Target, cols, rows int) (*Shell, error) {
+	if !ValidSize(cols, rows) {
+		return nil, errSize
+	}
+	cfg, err := clientConfig(t)
+	if err != nil {
+		return nil, err
+	}
+	setup, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(setup, "tcp", t.Address)
+	if err != nil {
+		return nil, err
+	}
+	r, w := io.Pipe()
+	s := &Shell{conn: conn, out: r, done: make(chan struct{})}
+	stop := context.AfterFunc(ctx, func() { s.Close() })
+	started := false
+	defer func() {
+		if !started {
+			stop()
+			s.Close()
+		}
+	}()
+	deadline, _ := setup.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
+	c, channels, requests, err := ssh.NewClientConn(conn, t.Address, cfg)
+	if err != nil {
+		return nil, err
+	}
+	client := ssh.NewClient(c, channels, requests)
+	s.session, err = client.NewSession()
+	if err != nil {
+		return nil, err
+	}
+	s.in, err = s.session.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	s.session.Stdout, s.session.Stderr = w, w
+	if err := s.session.RequestPty("xterm-256color", rows, cols, nil); err != nil {
+		return nil, err
+	}
+	if err := s.session.Shell(); err != nil {
+		return nil, err
+	}
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		return nil, err
+	}
+	started = true
+	go func() {
+		// Session.Wait drains both output copies before returning. Closing
+		// the pipe here lets callers read the last bytes before calling Wait.
+		err := s.session.Wait()
+		var exit *ssh.ExitError
+		switch {
+		case ctx.Err() != nil:
+			s.status, s.err = 255, ctx.Err()
+		case errors.As(err, &exit):
+			s.status = exit.ExitStatus()
+		case err != nil:
+			s.status, s.err = 255, err
+		}
+		stop()
+		conn.Close()
+		w.Close()
+		close(s.done)
+	}()
+	return s, nil
+}
+
+func (s *Shell) Read(p []byte) (int, error) { return s.out.Read(p) }
+
+func (s *Shell) Write(p []byte) (int, error) {
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
+	return s.in.Write(p)
+}
+
+// CloseWrite sends EOF to the target while keeping its output readable.
+func (s *Shell) CloseWrite() error {
+	s.inputMu.Lock()
+	defer s.inputMu.Unlock()
+	return s.in.Close()
+}
+
+func (s *Shell) Resize(cols, rows int) error {
+	if !ValidSize(cols, rows) {
+		return errSize
+	}
+	return s.session.WindowChange(rows, cols)
+}
+
+// Close interrupts blocked reads and writes, including an unread output pipe.
+func (s *Shell) Close() error {
+	s.out.Close()
+	s.conn.Close()
+	return nil
+}
+
+// Wait returns the remote exit status, including nonzero codes. Drain output
+// before or concurrently with Wait. Transport errors return status 255.
+func (s *Shell) Wait() (int, error) {
+	<-s.done
+	return s.status, s.err
+}

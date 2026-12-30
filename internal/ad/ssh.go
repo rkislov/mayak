@@ -1,0 +1,270 @@
+package ad
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"log"
+	"net"
+	"time"
+
+	"github.com/rkislov/mayak/internal/sshgate"
+	"golang.org/x/crypto/ssh"
+)
+
+// A token is only valid on the authenticated browser session that issued it.
+// Native clients instead prove possession of a separate short-lived password.
+type SSHAdmission struct {
+	Token       string    `json:"token,omitempty"`
+	Expires     time.Time `json:"expires"`
+	Host        string    `json:"host,omitempty"`
+	Port        int       `json:"port,omitempty"`
+	Username    string    `json:"username,omitempty"`
+	Code        string    `json:"code,omitempty"`
+	Fingerprint string    `json:"fingerprint,omitempty"`
+}
+
+type sshSession struct {
+	visitor      Visitor
+	id, instance string
+	done         <-chan struct{}
+	ctx          context.Context
+	cancel       context.CancelFunc
+	activated    chan struct{}
+	expires      time.Time
+	listener     *net.TCPListener
+}
+
+func (s *sshSession) current(m *Manager) (publication, bool) {
+	select {
+	case <-s.done:
+		return publication{}, false
+	default:
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var p publication
+	m.visit(s.visitor, func(k string, d Desktop, g Grant) {
+		if d.Protocol == "ssh" && d.Control && g.Operator && cardID(k) == s.id {
+			p = m.publications[k]
+		}
+	})
+	return p, p.Instance != "" && (s.instance == "" || p.Instance == s.instance)
+}
+
+func (s *sshSession) client() string {
+	if s.listener != nil {
+		return "OpenSSH"
+	}
+	return "web"
+}
+
+func (b *Broker) IssueSSH(v Visitor, id string, done <-chan struct{}, native bool) (SSHAdmission, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var empty SSHAdmission
+	if b.closed || done == nil || v.ObjectID == "" || b.Directory == nil || b.Directory.cat.Publisher == nil {
+		return empty, ErrHidden
+	}
+	s := &sshSession{visitor: v, id: id, done: done, activated: make(chan struct{})}
+	p, ok := s.current(b.Directory)
+	if !ok {
+		return empty, ErrHidden
+	}
+	s.instance = p.Instance
+	cfg := b.Directory.cat.Publisher.SSH
+	if native && (cfg == nil || cfg.signer == nil) {
+		return empty, ErrHidden
+	}
+	if len(b.ssh) >= 256 {
+		return empty, ErrCapacity
+	}
+	for _, other := range b.ssh {
+		if other.ctx.Err() == nil && other.visitor.ObjectID == v.ObjectID && other.id == id && (other.listener != nil) == native {
+			return empty, ErrCapacity
+		}
+	}
+	key := rand.Text()
+	a := SSHAdmission{Token: key, Expires: time.Now().UTC().Add(30 * time.Second)}
+	if native {
+		for _, port := range cfg.Ports {
+			listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.ParseIP(cfg.Bind), Port: port})
+			if err != nil {
+				continue
+			}
+			var uid [8]byte
+			rand.Read(uid[:])
+			s.listener = listener
+			a = SSHAdmission{Host: cfg.Host, Port: port, Username: "mk" + hex.EncodeToString(uid[:]), Code: rand.Text(),
+				Expires: time.Now().UTC().Add(2 * time.Minute), Fingerprint: ssh.FingerprintSHA256(cfg.signer.PublicKey())}
+			break
+		}
+		if s.listener == nil {
+			return empty, ErrCapacity
+		}
+	}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
+	s.expires = a.Expires
+	if b.ssh == nil {
+		b.ssh = make(map[string]*sshSession)
+	}
+	b.ssh[key] = s
+	log.Printf("SSH · допуск %s, пользователь %q, подключение %s", s.client(), v.Principal, id)
+	b.sshWG.Go(func() { b.watchSSH(key, s) })
+	if native {
+		b.sshWG.Go(func() { b.serveSSH(s, cfg.signer, a) })
+	}
+	return a, nil
+}
+
+func (b *Broker) watchSSH(key string, s *sshSession) {
+	defer func() {
+		s.cancel()
+		if s.listener != nil {
+			s.listener.Close()
+		}
+		b.mu.Lock()
+		delete(b.ssh, key)
+		b.mu.Unlock()
+	}()
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
+	timer := time.NewTimer(time.Until(s.expires))
+	defer timer.Stop()
+	active := s.activated
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-s.done:
+			return
+		case <-timer.C:
+			select {
+			case <-s.activated:
+			default:
+				return
+			}
+		case <-active:
+			timer.Stop()
+			active = nil
+		case <-tick.C:
+			if _, ok := s.current(b.Directory); !ok {
+				return
+			}
+		}
+	}
+}
+
+// The broker lock serializes consumption, not network I/O. Both transports
+// recheck the account and publication version before reading the credential.
+func (b *Broker) claimSSH(s *sshSession) (publication, error) {
+	select {
+	case <-s.activated:
+		return publication{}, ErrHidden
+	default:
+	}
+	p, ok := s.current(b.Directory)
+	if !ok || b.closed || s.ctx.Err() != nil || !time.Now().Before(s.expires) {
+		return publication{}, ErrHidden
+	}
+	close(s.activated)
+	if s.listener != nil {
+		s.listener.Close()
+	}
+	return p, nil
+}
+
+func (b *Broker) connectSSH(s *sshSession, p publication, cols, rows int) (*sshgate.Shell, error) {
+	m := b.Directory
+	dst, err := m.cat.Publisher.destination(p.Spec)
+	if err != nil || p.Protocol != "ssh" || !dst.Control || !sshgate.ValidSize(cols, rows) {
+		return nil, ErrHidden
+	}
+	secret, err := m.box.Open(nil, nil, p.Sealed, p.binding())
+	if err != nil {
+		return nil, ErrHidden
+	}
+	defer clear(secret)
+	shell, err := sshgate.Open(s.ctx, sshgate.Target{Address: p.Target, User: p.User, Auth: p.Auth, Fingerprint: dst.HostKey, Secret: secret}, cols, rows)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := s.current(m); !ok || s.ctx.Err() != nil {
+		shell.Close()
+		return nil, ErrHidden
+	}
+	log.Printf("SSH · вход %s, пользователь %q, подключение %s", s.client(), s.visitor.Principal, s.id)
+	return shell, nil
+}
+
+func (b *Broker) serveSSH(s *sshSession, signer ssh.Signer, a SSHAdmission) {
+	defer s.cancel()
+	for attempt := 0; attempt < 4; attempt++ {
+		c, err := s.listener.AcceptTCP()
+		if err != nil {
+			return
+		}
+		err = sshgate.Serve(s.ctx, c, signer, a.Username, a.Code, func(cols, rows int) (*sshgate.Shell, error) {
+			b.mu.Lock()
+			p, err := b.claimSSH(s)
+			b.mu.Unlock()
+			if err != nil {
+				return nil, err
+			}
+			return b.connectSSH(s, p, cols, rows)
+		})
+		select {
+		case <-s.activated:
+			s.end(err)
+			return
+		default:
+			log.Printf("SSH · отказ до открытия терминала %s, подключение %s", s.client(), s.id)
+			// A successful login spends the code even if the client exits
+			// without requesting a shell, or asks for a denied subsystem.
+			if !errors.Is(err, sshgate.ErrHandshake) {
+				return
+			}
+		}
+	}
+}
+
+func (s *sshSession) end(err error) {
+	// Neither remote errors nor terminal contents belong in the event log.
+	result := "завершён"
+	if s.ctx.Err() != nil {
+		result = "отозван или прерван"
+	} else if err != nil {
+		result = "ошибка соединения"
+	}
+	log.Printf("SSH · %s %s, пользователь %q, подключение %s", s.client(), result, s.visitor.Principal, s.id)
+}
+
+// WebSSH runs the terminal bridge for exactly one valid browser admission.
+func (b *Broker) WebSSH(ctx context.Context, v Visitor, id, token string, done <-chan struct{}, cols, rows int,
+	bridge func(context.Context, *sshgate.Shell) error) (err error) {
+	b.mu.Lock()
+	s := b.ssh[token]
+	if s == nil || s.listener != nil || s.done != done || s.visitor != v || s.id != id || ctx.Err() != nil || !sshgate.ValidSize(cols, rows) {
+		b.mu.Unlock()
+		return ErrHidden
+	}
+	p, err := b.claimSSH(s)
+	if err != nil {
+		b.mu.Unlock()
+		return err
+	}
+	b.sshWG.Add(1)
+	b.mu.Unlock()
+	defer b.sshWG.Done()
+	defer s.cancel()
+	defer func() { s.end(err) }()
+	stop := context.AfterFunc(ctx, s.cancel)
+	defer stop()
+	shell, err := b.connectSSH(s, p, cols, rows)
+	if err != nil {
+		return err
+	}
+	defer shell.Close()
+	return bridge(s.ctx, shell)
+}

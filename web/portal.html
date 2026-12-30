@@ -1,18 +1,19 @@
 <main id="portal" class="grid gap-5">
  <div class="flex flex-wrap gap-4 items-center justify-between">
   <div>
-   <h1 class="text-3xl tracking-tight font-semibold">Мои рабочие столы</h1>
+   <h1 class="text-3xl tracking-tight font-semibold">Мои подключения</h1>
    <p class="text-sm text-muted mt-2" id="summary" role="status">Загружаем доступные подключения…</p>
   </div>
   <!--manage-->
  </div>
  <div class="tile p-3 flex flex-wrap gap-3 justify-between items-center" id="filters" hidden>
-  <div class="flex items-center bg-soft rounded-2xl p-1" role="group" aria-label="Протокол">
+  <div id="protocols" class="flex items-center bg-soft rounded-2xl p-1" role="group" aria-label="Протокол">
    <button class="filter" data-filter="" aria-pressed="true">Все</button>
    <button class="filter" data-filter="rdp" aria-pressed="false">RDP</button>
    <button class="filter" data-filter="spice" aria-pressed="false">SPICE</button>
+   <button class="filter" data-filter="ssh" aria-pressed="false">SSH</button>
   </div>
-  <input id="find-desktop" type="search" class="ad-field sm:max-w-xs" placeholder="Найти рабочий стол" aria-label="Поиск по названию">
+  <input id="find-desktop" type="search" class="ad-field sm:max-w-xs" placeholder="Найти подключение" aria-label="Поиск по названию">
  </div>
  <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5" id="desktops"></div>
  <div class="tile p-10 text-center" id="empty" hidden>
@@ -40,6 +41,15 @@
      <rect x="269" y="28" width="11" height="9" rx="1" fill="var(--sun)"/>
      <path d="M264 58H284L285 69H262Z" fill="var(--ridge)"/>
     </svg>
+    <svg data-art="ssh" viewBox="0 0 340 128" preserveAspectRatio="xMidYMid slice" class="absolute inset-0 w-full h-full" aria-hidden="true">
+     <circle cx="266" cy="48" r="36" fill="var(--glow)" opacity=".25"/>
+     <circle cx="266" cy="48" r="23" fill="var(--sun)"/>
+     <path d="M0 94 119 58 207 93 284 81 340 43V128H0Z" fill="var(--sky)"/>
+     <path d="M0 90Q115 72 185 92T340 78V128H0Z" fill="var(--ridge)"/>
+     <path d="M228 74H183L228 27ZM232 53 254 74H232ZM177 78H260L247 92H190Z" fill="var(--sky)"/>
+     <path d="M157 100H224M208 109H263M250 98H282" stroke="var(--glow)" stroke-width="2" opacity=".72"/>
+     <path d="M0 114Q105 98 220 119T340 107V128H0Z" fill="var(--sky)"/>
+    </svg>
     <div class="absolute top-5 left-5 text-white">
      <svg class="size-8 stroke-current stroke-[1.6] fill-none" viewBox="0 0 24 24"><use/></svg>
      <p class="mt-2 text-sm font-bold tracking-widest"></p>
@@ -55,6 +65,10 @@
      <svg class="size-4 stroke-current stroke-2 fill-none" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
      Скачать .rdp
     </button>
+    <button class="choice native-ssh bg-soft text-accent" aria-haspopup="dialog" aria-controls="native-dialog">
+     <svg class="size-4 stroke-current stroke-2 fill-none" viewBox="0 0 24 24" aria-hidden="true"><use href="#terminal"/></svg>
+     SSH-клиент
+    </button>
    </div>
   </article>
  </template>
@@ -62,14 +76,27 @@
   <div class="flex items-center gap-3">
    <div class="icon"><svg class="size-6 fill-none stroke-current stroke-[1.7]" viewBox="0 0 24 24" aria-hidden="true"><use href="#screen"/></svg></div>
    <div class="min-w-0">
-    <p class="text-xs text-accent font-semibold">Microsoft RDP</p>
+    <p class="text-xs text-accent font-semibold" id="native-protocol"></p>
     <h2 class="text-xl font-semibold break-words" id="native-title"></h2>
    </div>
   </div>
   <p id="native-status" class="mt-4 text-sm text-muted" role="status"></p>
   <div id="native-details" hidden>
    <div class="grid gap-3 my-4">
-    <div class="native-credential">
+    <div id="ssh-details" class="grid gap-3" hidden>
+     <div class="native-credential">
+      <div class="min-w-0">
+       <p class="text-xs font-medium text-muted">Команда для терминала</p>
+       <code id="ssh-command" class="block text-sm break-all mt-1"></code>
+      </div>
+      <button id="copy-ssh" class="choice" aria-label="Скопировать команду SSH">Копировать</button>
+     </div>
+     <div class="rounded-2xl bg-soft text-accent p-3">
+      <p class="text-xs font-medium">Отпечаток ключа SSH-прокси «Маяка»</p>
+      <code id="ssh-fingerprint" class="block text-sm break-all mt-1"></code>
+     </div>
+    </div>
+    <div class="native-credential" id="native-login">
      <div class="min-w-0">
       <p class="text-xs font-medium text-muted">Временный логин</p>
       <bdi id="native-user" class="block font-mono text-sm break-all mt-1"></bdi>
@@ -88,7 +115,7 @@
     </div>
    </div>
    <p class="text-sm text-accent font-semibold">Время на вход <span id="native-expires" class="tabular-nums" role="timer"></span></p>
-   <p class="mt-1 text-xs text-muted">Не вводите доменный пароль. После входа очистите буфер обмена, если копировали пароль.</p>
+   <p class="mt-1 text-xs text-muted">Используйте только одноразовый пароль. После входа очистите буфер обмена, если копировали пароль.</p>
    <p id="native-copy-status" role="status" class="mt-2 text-sm text-accent"></p>
   </div>
   <div class="flex items-center justify-end gap-3 flex-wrap mt-5">
@@ -96,6 +123,37 @@
    <button id="native-close" class="choice ad-primary" autofocus>Закрыть</button>
   </div>
  </dialog>
+ <dialog id="ssh-dialog" class="tile m-auto text-ink backdrop:bg-black/50" aria-labelledby="ssh-title">
+  <div class="flex items-center gap-3 p-3 sm:px-5">
+   <div class="icon shrink-0 max-sm:hidden"><svg class="size-6 fill-none stroke-current stroke-[1.7]" viewBox="0 0 24 24" aria-hidden="true"><use href="#terminal"/></svg></div>
+   <div class="min-w-0 flex-1">
+    <h2 class="font-semibold truncate" id="ssh-title"></h2>
+    <p id="ssh-status" class="text-xs text-muted" role="status"></p>
+   </div>
+   <button id="ssh-expand" class="choice bg-soft text-accent" aria-label="Развернуть терминал" aria-pressed="false">
+    <svg class="size-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
+   </button>
+   <button id="ssh-close" class="choice ad-primary" aria-keyshortcuts="Shift+Escape" title="Закрыть терминал (Shift+Esc)" autofocus>Завершить</button>
+  </div>
+  <div class="ssh-body"><div id="ssh-screen" class="w-full h-full"></div></div>
+  <div class="px-3 py-2 flex gap-2 items-center">
+   <span id="ssh-size" class="text-xs text-muted tabular-nums mr-auto max-sm:hidden"></span>
+   <button class="choice" data-key="esc">Esc</button>
+   <button class="choice" data-key="tab">Tab</button>
+   <button class="choice" data-key="interrupt">Ctrl+C</button>
+   <button class="choice" data-key="up" aria-label="Стрелка вверх">↑</button>
+   <button class="choice" data-key="down" aria-label="Стрелка вниз">↓</button>
+  </div>
+ </dialog>
+ <dialog id="ssh-paste-confirm" class="tile m-auto w-[min(94vw,440px)] text-ink p-6 backdrop:bg-black/50" aria-labelledby="paste-title">
+  <h2 id="paste-title" class="text-lg font-semibold">Вставить несколько строк?</h2>
+  <p class="text-sm text-muted mt-2">В тексте есть переносы строк. Некоторые команды могут выполниться сразу после вставки.</p>
+  <div class="mt-5 flex gap-2 justify-end">
+   <button class="choice" id="paste-cancel" autofocus>Отменить</button>
+   <button class="choice ad-primary" id="paste-allow">Вставить</button>
+  </div>
+ </dialog>
 </main>
+<script defer id="terminal-runtime" src="/terminal.js"></script>
 <script defer src="/portal.js"></script>
 </div></body></html>

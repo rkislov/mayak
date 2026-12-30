@@ -5,18 +5,25 @@ import (
 	"crypto/x509"
 	"flag"
 	"fmt"
-	"github.com/rkislov/mayak/internal/gateway"
 	"log"
 	"os"
 	"os/signal"
+
+	"github.com/rkislov/mayak/internal/gateway"
 )
 
 func main() {
 	log.SetFlags(0)
+	if len(os.Args) > 1 && os.Args[1] == "local-init" {
+		if err := localInit(os.Args[2:], os.Stdin, os.Stderr); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	ca := flag.String("ca", "", "PEM-файл доверенных CA стенда вместо системного хранилища")
 	flag.Parse()
 	if flag.NArg() != 2 {
-		log.Fatal("mayakctl [-ca ca.pem] rdp|spice host:port")
+		log.Fatal("mayakctl [-ca ca.pem] rdp|spice host:port\n" + localUsage)
 	}
 	var roots *x509.CertPool
 	if *ca != "" {

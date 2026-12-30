@@ -26,7 +26,8 @@
   }
 
   const dirty = () => state && JSON.stringify(draft) !== JSON.stringify(state.settings);
-  const counts = c => 'Просмотр ' + (c?.view || 0) + ' · Управление ' + (c?.control || 0);
+  const counts = (protocol,c) => protocol === 'ssh' ? 'Доступ к терминалу ' + (c?.control || 0) :
+    'Просмотр ' + (c?.view || 0) + ' · Управление ' + (c?.control || 0);
   function controls() {
     if (!el('directory')) return;
     el('editor').disabled = busy || !state || conflict;
@@ -46,7 +47,7 @@
   function changed() {
     controls();
     text('feedback', !dirty() ? 'Все изменения сохранены' :
-      draft.enabled ? 'Есть несохранённые изменения' : 'При отключении доступ ко всем столам закроется');
+      draft.enabled ? 'Есть несохранённые изменения' : 'При отключении доступ по группам AD закроется');
   }
   async function run(label, action) {
     if (busy) return;
@@ -70,7 +71,7 @@
       const item = make('button', 'ad-target');
       item.setAttribute('aria-pressed', String(current === key));
       item.dataset.protocol = desktop.protocol;
-      const symbol = desktop.protocol === 'rdp' ? 'screen' : 'box';
+      const symbol = desktop.protocol === 'ssh' ? 'terminal' : desktop.protocol === 'rdp' ? 'screen' : 'box';
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('class', 'size-6 fill-none stroke-current stroke-[1.7]');
       const use = document.createElementNS(svg.namespaceURI, 'use');
@@ -112,7 +113,8 @@
     const pages = Math.ceil(items.length / pageSize);
     page = Math.max(0, Math.min(page, pages - 1));
     text('group-count', 'Найдено групп ' + items.length + ' · Назначено ' + Object.keys(rules).length);
-    text('permissions', target.control ? '' : 'Только просмотр');
+    const ssh = target.protocol === 'ssh';
+    text('permissions', ssh ? 'Терминал позволяет выполнять команды на сервере' : target.control ? '' : 'Только просмотр');
     el('pages').hidden = pages <= 1;
     el('previous').disabled = !page;
     el('next').disabled = page + 1 >= pages;
@@ -128,7 +130,8 @@
       const roles = make('div','ad-roles max-sm:w-full');
       roles.setAttribute('role','group');
       roles.setAttribute('aria-label',name);
-      for (const [role,caption] of [['','Нет'],['view','Просмотр'],['control','Управление']]) {
+      const choices = ssh ? [['','Нет'],['control','Терминал']] : [['','Нет'],['view','Просмотр'],['control','Управление']];
+      for (const [role,caption] of choices) {
         const button = make('button','',caption);
         button.dataset.role = role;
         button.disabled = role === 'control' && !target.control;
@@ -213,13 +216,13 @@
       const snap = draft.enabled ? await preview(draft) : null;
       text('impact', draft.enabled ?
         'Сверка каждые ' + draft.seconds + ' с. Ниже указано число пользователей по ролям. При смене роли сеанс завершится.' :
-        'Синхронизация остановится. Все открытые сеансы этих столов завершатся, а вход будет закрыт.');
+        'Синхронизация остановится. Сеансы пользователей AD завершатся, а доступ по группам закроется.');
       const totals = el('totals');
       totals.replaceChildren();
       for (const [key,d] of Object.entries(state.desktops)) {
         const line = make('div','rounded-xl bg-soft text-accent p-3 break-words');
         line.append(make('strong','text-sm block',d.name + ' · ' + d.protocol.toUpperCase()),
-          make('span','text-sm block',counts(snap?.counts[key])));
+          make('span','text-sm block',counts(d.protocol,snap?.counts[key])));
         totals.append(line);
       }
       text('feedback','Проверьте права перед сохранением');

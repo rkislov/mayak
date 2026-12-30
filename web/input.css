@@ -1,6 +1,10 @@
 @import "tailwindcss" source(none);
+@import "@xterm/xterm/css/xterm.css" layer(components);
 @source "./index.html";
 @source "./account.html";
+@source "./login.html";
+@source "./users.html";
+@source "./users.js";
 @source "./desktop.html";
 @theme inline {
  --color-ink:var(--ink);
@@ -11,14 +15,17 @@
 }
 @layer base{
  body{
+ --shell:#081e28;
  --bg:#edf4f5;--card:#fff;--line:#dde9eb;--ink:#112f40;--muted:#516875;--accent:#00736d;--soft:#daf5ee;--glow:#7de4cd;--sky:#114451;--ridge:#207d84;--sun:#ffda8b;
  background:radial-gradient(ellipse at 86% 0%,color-mix(in srgb,var(--glow) 24%,transparent),transparent 54%),var(--bg);
  color:var(--ink);font-family:Inter,system-ui,sans-serif;
  }
  body:has(#night:checked){
+ --shell:#100e21;
  color-scheme:dark;--bg:#101320;--card:#1c2134;--line:#30374f;--ink:#f1f0ff;--muted:#b4bbd6;--accent:#c5afff;--soft:#393257;--glow:#bc98ff;--sky:#30265b;--ridge:#6959a7;--sun:#f6e5ff;
  }
  body:has(#sand:checked){
+ --shell:#261b1a;
  --bg:#f6f1e9;--card:#fffdfa;--line:#eee1d4;--ink:#3b2b27;--muted:#755f54;--accent:#a13e25;--soft:#ffe6d7;--glow:#ffb083;--sky:#663125;--ridge:#b95737;--sun:#ffde9e;
  }
 }
@@ -59,15 +66,27 @@
 @source "./portal.html";
 @source "./assets.go";
 @layer components{
- #portal button:disabled,#connections button:disabled{@apply opacity-50 cursor-not-allowed;}
- #portal :is(button,input,a):focus-visible{@apply outline-2 outline-offset-2 outline-accent}
+ :is(#portal,#connections,#users) button:disabled{@apply opacity-50 cursor-not-allowed;}
+ :is(#portal,#connections,#users,#login) :is(button,input,textarea,select,a):focus-visible{@apply outline-2 outline-offset-2 outline-accent}
  .portal-actions{@apply flex gap-2 flex-wrap self-end}
  .portal-actions .choice{@apply flex-auto px-3 whitespace-nowrap}
  #native-dialog{max-height:90dvh;overflow-y:auto}
  .native-credential{@apply border border-line rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2}
  .native-credential .choice{@apply rounded-xl px-2.5 py-2 text-xs bg-soft text-accent}
- .filter{@apply cursor-pointer text-sm font-medium px-4 py-2 rounded-xl text-accent}
+ .filter{@apply cursor-pointer text-sm font-medium px-2.5 sm:px-4 py-2 rounded-xl text-accent}
  .filter[aria-pressed=true]{background:var(--card);@apply shadow-xs}
- #connections dialog{max-height:90dvh;overflow-y:auto}
+ :is(#connections,#users) dialog{max-height:90dvh;overflow-y:auto}
  #connections .ad-label[hidden]{display:none}
+ #ssh-key{-webkit-text-security:disc}
+ #ssh-dialog{@apply w-[min(96vw,1280px)] h-[min(92dvh,900px)] max-h-none max-w-none overflow-hidden}
+ #ssh-dialog[open]{@apply flex flex-col}
+ #ssh-dialog.expanded{@apply w-screen h-dvh rounded-none}
+ #ssh-dialog [data-key]{@apply bg-soft text-accent rounded-xl flex-auto sm:flex-none py-2 px-2 sm:px-4 text-xs}
+ .ssh-body{@apply flex-1 min-h-0 p-2 sm:p-4; background:var(--shell)}
+ #ssh-screen .xterm-helper-textarea:focus-visible{outline:none}
+ @media (max-width:640px){
+  #ssh-dialog{@apply w-screen h-dvh rounded-none}
+  #ssh-expand{display:none}
+ }
+ body:has(#ssh-dialog[open]){overflow:hidden}
 }

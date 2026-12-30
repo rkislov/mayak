@@ -23,6 +23,9 @@ func privateDir(path string) error {
 // Start serves only the current decisions over a local Unix socket. The
 // desktops never need access to the LDAP password or administrative API.
 func (m *Manager) Start(ctx context.Context) error {
+	if m.state.Realm == "" {
+		return nil
+	}
 	path := filepath.Join(m.cat.StateDir, "policy.sock")
 	if stat, err := os.Lstat(path); err == nil && stat.Mode()&os.ModeSocket != 0 {
 		c, dialErr := net.DialTimeout("unix", path, time.Second)

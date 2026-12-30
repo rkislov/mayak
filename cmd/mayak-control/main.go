@@ -22,8 +22,8 @@ import (
 
 func main() {
 	profile := flag.String("profile", "default", "Локальный профиль демонстрации")
-	cert := flag.String("cert", "", "Сертификат HTTPS для SSO")
-	key := flag.String("key", "", "Ключ HTTPS для SSO")
+	cert := flag.String("cert", "", "Сертификат HTTPS для веб-входа")
+	key := flag.String("key", "", "Ключ HTTPS для веб-входа")
 	port := flag.Int("port", 8080, "Локальный порт обзора")
 	var auth webauth.Config
 	auth.Flags(flag.CommandLine, false)
@@ -45,7 +45,7 @@ func main() {
 		log.Fatal(srv.ListenAndServe())
 	}
 	if *profile != "default" {
-		log.Fatal("При веб-входе профиль определяется по билету Kerberos")
+		log.Fatal("При веб-входе профиль определяется по учётной записи")
 	}
 	pair, err := tls.LoadX509KeyPair(*cert, *key)
 	if err != nil {
@@ -62,6 +62,8 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		manager.Local = sso.Local
+		sso.LoginPage = web.LoginPage
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		if err = manager.CheckPort(*port); err != nil {
@@ -77,7 +79,7 @@ func main() {
 		srv.Handler = web.WithDirectory(srv.Handler, broker)
 	}
 	srv.Handler = sso.Protect(srv.Handler)
-	log.Printf("Маяк https://%s/ · Kerberos", sso.Host)
+	log.Printf("Маяк https://%s/ · Kerberos %t, локальный вход %t", sso.Host, auth.SPN != "", sso.Local != nil)
 	if err := srv.ListenAndServeTLS("", ""); err != http.ErrServerClosed {
 		log.Fatal(err)
 	}

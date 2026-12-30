@@ -24,8 +24,8 @@ func publisherManager(t *testing.T) *Manager {
 	c.Publisher = &Publisher{
 		Binary: "/usr/bin/false", KeyFile: key, Ports: []int{9445, 9446},
 		Destinations: []destination{
-			{"rdp", "*.lab.example:3389", true, "/private/ca.pem"},
-			{"spice", "localhost:5901", false, "/private/ca.pem"},
+			{Protocol: "rdp", Target: "*.lab.example:3389", Control: true, CA: "/private/ca.pem"},
+			{Protocol: "spice", Target: "localhost:5901", CA: "/private/ca.pem"},
 		},
 	}
 	m, err := newManager(c, realm)
@@ -156,7 +156,11 @@ func TestPublicationFilteringAndLaunch(t *testing.T) {
 	if _, err := b.Open(ctx, v, cardID(spice.Key())); !errors.Is(err, ErrHidden) {
 		t.Fatal("direct request to hidden item", err)
 	}
-	for _, wrong := range []Visitor{{"other@LAB.EXAMPLE", now, ""}, {login, time.Unix(1, 0), ""}, {login, now, guid(2)}} {
+	for _, wrong := range []Visitor{
+		{Principal: "other@LAB.EXAMPLE", Authenticated: now},
+		{Principal: login, Authenticated: time.Unix(1, 0)},
+		{Principal: login, Authenticated: now, ObjectID: guid(2)},
+	} {
 		if a, _ := m.Cards(wrong); len(a) != 0 {
 			t.Fatal(wrong)
 		}

@@ -1,9 +1,11 @@
-{{if .Admin}}<a id="open-directory" class="tile choice text-accent" href="/directory">
+{{if .Admin}}{{if .Local}}<a id="open-users" class="tile choice text-accent" href="/users">
+<svg class="size-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a7 5 0 0 1 14 0v2m-1-17a4 4 0 0 1 0 8m2 2a6 5 0 0 1 5 5v2"/></svg>
+Пользователи</a>{{else}}<a id="open-directory" class="tile choice text-accent" href="/directory">
 <svg class="size-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M12 8v4M5 16v-4h14v4"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="16" y="16" width="6" height="6" rx="1"/></svg>
-Active Directory</a>{{end}}
+Active Directory</a>{{end}}{{end}}
 <form id="account" class="tile max-w-full flex items-center gap-2 p-1 pl-4" method="post" action="/logout">
 <div class="min-w-0">
- <span class="flex items-center gap-1.5 text-xs text-accent font-semibold"><span class="size-2 rounded-full bg-accent"></span>Kerberos{{if .Admin}} · Администратор{{end}}{{if .ObjectID}} · AD · {{if .Operator}}Управление{{else}}Просмотр{{end}}{{end}}</span>
+ <span class="flex items-center gap-1.5 text-xs text-accent font-semibold"><span class="size-2 rounded-full shrink-0 bg-accent"></span>{{if .Local}}Локальная учётная запись{{else}}Kerberos{{end}}{{if .Admin}} · Администратор{{end}}{{if .ObjectID}} · AD · {{if .Operator}}Управление{{else}}Просмотр{{end}}{{end}}</span>
  <bdi id="principal" data-profile="{{.Profile}}" class="block max-w-56 truncate text-sm font-medium" title="{{.Principal}}">{{.Principal}}</bdi>
  {{if .ObjectID}}<span class="block text-xs text-muted">Сверка AD <time id="ad-sync" datetime="{{.Synced.Format "2006-01-02T15:04:05Z"}}">{{.Synced.Format "15:04:05"}} UTC</time></span>{{end}}
 </div>
@@ -12,10 +14,12 @@ Active Directory</a>{{end}}
 <template id="signed-out">
 <main class="min-h-screen flex items-center justify-center p-5">
  <div class="tile p-7 max-w-md">
-  <p class="text-sm text-accent font-bold">Маяк · Kerberos</p>
+  <p class="text-sm text-accent font-bold">Маяк{{if not .Local}} · Kerberos{{end}}</p>
   <h1 class="text-2xl font-semibold mt-2">Сеанс завершён</h1>
+  {{if .Local}}<a class="choice bg-soft text-accent mt-6" href="/login">Войти снова</a>{{else}}
   <p class="text-muted mt-2">Билет Kerberos остался в системе. На общем компьютере выйдите из учётной записи ОС.</p>
   <a class="choice bg-soft text-accent mt-6" href="/">Войти снова</a>
+  {{end}}
  </div>
 </main>
 </template>

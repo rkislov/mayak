@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/rkislov/mayak/internal/ad"
+	"github.com/rkislov/mayak/internal/localuser"
 )
 
 type Identity struct {
+	Local     bool
 	Principal string
 	Visitor   ad.Visitor
 	Operator  bool
@@ -28,6 +30,9 @@ type Identity struct {
 func (i Identity) Done() <-chan struct{} { return i.done }
 
 func (i Identity) Profile() string {
+	if i.Local {
+		return i.Visitor.Principal
+	}
 	if i.ObjectID == "" {
 		return i.Principal
 	}
@@ -50,6 +55,10 @@ type session struct {
 }
 
 type Service struct {
+	Local       *localuser.Store
+	LoginPage   func(http.ResponseWriter, bool, string)
+	attempts    map[string]attempt
+	verifying   int
 	Host        string
 	Directory   *ad.Manager
 	roles       map[string]bool
@@ -67,6 +76,12 @@ func (s *Service) lookup(key string) *session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if v := s.sessions[key]; v != nil && v.ctx.Err() == nil {
+		if v.user.Local {
+			if _, ok := s.Local.Current(v.user.Visitor.ObjectID); !ok {
+				v.cancel()
+				return nil
+			}
+		}
 		return v
 	}
 	return nil
@@ -100,14 +115,20 @@ func (s *Service) start(w http.ResponseWriter, t ticket) *session {
 		http.Error(w, "Доступ к интерфейсу не предоставлен", 403)
 		return nil
 	}
+	id := Identity{Managed: s.Directory != nil, Visitor: visitor, Principal: t.principal, Admin: s.admins[t.principal], Operator: grant.Operator, ObjectID: grant.ID}
+	return s.createSession(w, id, ttl, grant.Expires)
+}
+
+// Called with the session lock held, for either login mechanism.
+func (s *Service) createSession(w http.ResponseWriter, id Identity, ttl time.Duration, expires time.Time) *session {
 	if len(s.sessions) >= 1024 {
 		http.Error(w, "Лимит сеансов исчерпан", 503)
 		return nil
 	}
 	token := rand.Text()
 	ctx, cancel := context.WithTimeout(context.Background(), ttl)
-	id := Identity{Managed: s.Directory != nil, Visitor: visitor, Principal: t.principal, Admin: s.admins[t.principal], Operator: grant.Operator, ObjectID: grant.ID, done: ctx.Done()}
-	v := &session{user: id, ctx: ctx, cancel: cancel, expires: grant.Expires}
+	id.done = ctx.Done()
+	v := &session{user: id, ctx: ctx, cancel: cancel, expires: expires}
 	s.sessions[token] = v
 	context.AfterFunc(ctx, func() {
 		s.mu.Lock()
@@ -176,13 +197,23 @@ func (s *Service) Protect(next http.Handler) http.Handler {
 			http.Error(w, "Неверный адрес службы", 421)
 			return
 		}
-		if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Origin") != "https://"+s.Host {
+		if r.Method != "GET" && r.Method != "HEAD" && (len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != "https://"+s.Host) {
 			http.Error(w, "Неверный источник запроса", 403)
 			return
 		}
 		var v *session
 		if c, err := r.Cookie(s.cookie); err == nil {
 			v = s.lookup(c.Value)
+		}
+		if s.Local != nil {
+			if r.URL.Path == "/mayak.css" && (r.Method == "GET" || r.Method == "HEAD") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if r.URL.Path == "/login" {
+				s.localLogin(w, r, v)
+				return
+			}
 		}
 		if r.URL.Path == "/logout" {
 			if r.Method != "POST" {
@@ -193,11 +224,23 @@ func (s *Service) Protect(next http.Handler) http.Handler {
 				v.cancel()
 			}
 			http.SetCookie(w, s.sessionCookie(""))
+			if s.Local != nil && (s.accept == nil || v != nil && v.user.Local) {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+				return
+			}
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			io.WriteString(w, `<!doctype html><html lang="ru"><meta charset="utf-8"><title>Маяк · Выход</title><p>Сеанс «Маяка» завершён. Билет Kerberos остался в системе.</p><a href="/">Войти снова</a></html>`)
 			return
 		}
 		if v == nil {
+			if s.accept == nil {
+				if s.Local != nil && r.URL.Path == "/" && r.Method == "GET" {
+					http.Redirect(w, r, "/login", http.StatusSeeOther)
+				} else {
+					w.WriteHeader(http.StatusUnauthorized)
+				}
+				return
+			}
 			v = s.login(w, r)
 			if v == nil {
 				return
@@ -205,6 +248,11 @@ func (s *Service) Protect(next http.Handler) http.Handler {
 		}
 		// Terminate an open desktop stream on expiry or logout from another tab.
 		s.mu.Lock()
+		// A directory administrator may have signed in before receiving a
+		// first grant. Pin its AD object as soon as it becomes available.
+		if s.Directory != nil && !v.user.Local && v.user.Visitor.ObjectID == "" && strings.HasPrefix(r.URL.Path, "/api/desktops") {
+			_, v.user.Visitor.ObjectID = s.Directory.Cards(v.user.Visitor)
+		}
 		id := v.user
 		id.Synced = s.synced
 		s.mu.Unlock()

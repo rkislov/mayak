@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rkislov/mayak/internal/localuser"
 )
 
 // Only the local deployment file can associate a network endpoint with
@@ -108,6 +110,7 @@ var ErrConflict = errors.New("настройки уже изменены в др
 var ErrBusy = errors.New("идёт сверка AD. Повторите через несколько секунд")
 
 type Manager struct {
+	Local        *localuser.Store
 	cat          catalog
 	box          cipher.AEAD
 	publications map[string]publication
@@ -143,8 +146,18 @@ func OpenManager(path, realm string) (*Manager, error) {
 }
 
 func newManager(c catalog, realm string) (*Manager, error) {
-	if !filepath.IsAbs(c.StateDir) || len(c.Connections) == 0 || (len(c.Desktops) == 0 && c.Publisher == nil) {
+	if !filepath.IsAbs(c.StateDir) || (realm != "" && len(c.Connections) == 0) || (len(c.Desktops) == 0 && c.Publisher == nil) {
 		return nil, errors.New("задайте state_dir, connections и desktops или publisher для управления AD")
+	}
+	if realm == "" {
+		if len(c.Connections) != 0 || len(c.Desktops) != 0 || c.Publisher == nil || c.Publisher.Native != nil {
+			return nil, errors.New("без домена AD доступны только управляемые подключения SSH")
+		}
+		for _, dst := range c.Publisher.Destinations {
+			if dst.Protocol != "ssh" {
+				return nil, errors.New("для публикации RDP и SPICE нужен домен AD")
+			}
+		}
 	}
 	if err := os.MkdirAll(c.StateDir, 0700); err != nil {
 		return nil, err
@@ -182,7 +195,10 @@ func newManager(c catalog, realm string) (*Manager, error) {
 	}
 	var saved stored
 	if err := loadJSON(m.path(), &saved); errors.Is(err, os.ErrNotExist) {
-		saved.Settings = Settings{Endpoint: m.state.Connections[0], Revision: "initial", Seconds: 60, Rules: make(map[string]map[string]string)}
+		saved.Settings = Settings{Revision: "initial", Seconds: 60, Rules: make(map[string]map[string]string)}
+		if len(m.state.Connections) != 0 {
+			saved.Endpoint = m.state.Connections[0]
+		}
 	} else if err != nil {
 		return nil, err
 	}
@@ -223,6 +239,12 @@ func (m *Manager) validate(s Settings, desktops map[string]Desktop) (connection,
 	if s.Seconds < 5 || s.Seconds > 900 || s.Rules == nil || s.Revision == "" {
 		return connection{}, errors.New("укажите период от 5 до 900 секунд и правила доступа")
 	}
+	if len(m.state.Connections) == 0 {
+		if s.Enabled || len(s.Rules) != 0 || s.Endpoint != (Endpoint{}) {
+			return connection{}, errors.New("для синхронизации и правил AD настройте домен и подключение")
+		}
+		return connection{}, nil
+	}
 	idx := slices.Index(m.state.Connections, s.Endpoint)
 	if idx < 0 {
 		return connection{}, errors.New("выберите доверенное подключение AD")
@@ -233,8 +255,9 @@ func (m *Manager) validate(s Settings, desktops map[string]Desktop) (connection,
 			return connection{}, errors.New("неизвестный рабочий стол или неверный список правил")
 		}
 		for id, role := range rules {
-			if !validID(id) || strings.ToLower(id) != id || !(role == "view" || role == "control" && d.Control) {
-				return connection{}, errors.New("недопустимая группа или роль для рабочего стола")
+			allowed := role == "view" && d.Protocol != "ssh" || role == "control" && d.Control
+			if !validID(id) || strings.ToLower(id) != id || !allowed {
+				return connection{}, errors.New("недопустимая группа или роль для подключения")
 			}
 		}
 	}
@@ -242,6 +265,9 @@ func (m *Manager) validate(s Settings, desktops map[string]Desktop) (connection,
 }
 
 func (m *Manager) evaluate(ctx context.Context, s Settings, desktops map[string]Desktop) (Snapshot, error) {
+	if len(m.state.Connections) == 0 {
+		return Snapshot{}, errors.New("подключение AD не настроено")
+	}
 	conn, err := m.validate(s, desktops)
 	if err != nil {
 		return Snapshot{}, err

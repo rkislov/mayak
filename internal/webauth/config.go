@@ -15,12 +15,14 @@ import (
 	"time"
 
 	"github.com/rkislov/mayak/internal/ad"
+	"github.com/rkislov/mayak/internal/localuser"
 )
 
 // Config is opt-in. A partial configuration must never select the legacy UI.
 type Config struct {
 	SPN, Keytab, Viewers, Operators, AD string
 	Directory, Admins, Policy, Instance string
+	Local, Host                         string
 	Scope                               ad.Scope
 	requested                           bool
 }
@@ -45,13 +47,15 @@ func (c *Config) Flags(fs *flag.FlagSet, desktop bool) {
 		add("web-policy", &c.Policy, "Сокет службы прав AD из mayak-control")
 		add("web-operators", &c.Operators, "Имена user@REALM через запятую для управления с -control")
 	} else {
+		add("web-local", &c.Local, "Абсолютный путь к локальным пользователям Маяка")
+		add("web-host", &c.Host, "Имя HTTPS-портала без Kerberos, по умолчанию localhost")
 		add("web-directory", &c.Directory, "Серверный список подключений AD и рабочих столов")
 		add("web-admins", &c.Admins, "Администраторы AD в Маяке, user@REALM через запятую")
 	}
 }
 
 func (c Config) Enabled() bool {
-	return c.requested || c.SPN != "" || c.Keytab != "" || c.Viewers != "" || c.Operators != "" || c.AD != "" || c.Admins != "" || c.Directory != "" || c.Policy != "" || c.Instance != ""
+	return c.requested || c.Local != "" || c.Host != "" || c.SPN != "" || c.Keytab != "" || c.Viewers != "" || c.Operators != "" || c.AD != "" || c.Admins != "" || c.Directory != "" || c.Policy != "" || c.Instance != ""
 }
 
 var dns = regexp.MustCompile(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
@@ -111,6 +115,26 @@ type ticket struct {
 type acceptFunc func([]byte) (ticket, error)
 
 func (c Config) Open(port int, control bool, pair tls.Certificate) (*Service, error) {
+	if c.Host != "" && (c.Local == "" || c.SPN != "") {
+		return nil, errors.New("-web-host используется только для локального входа без Kerberos")
+	}
+	var local *localuser.Store
+	if c.Local != "" {
+		if c.Directory == "" || control || c.AD != "" || c.Policy != "" || c.Instance != "" || c.Operators != "" {
+			return nil, errors.New("для локального входа нужен каталог подключений -web-directory на сервере Маяка")
+		}
+		var err error
+		local, err = localuser.Open(c.Local)
+		if err != nil {
+			return nil, err
+		}
+		if c.SPN == "" {
+			if c.Keytab != "" || c.Admins != "" || c.Viewers != "" {
+				return nil, errors.New("неполная конфигурация Kerberos")
+			}
+			return localService(local, c.Host, port, pair)
+		}
+	}
 	host, roles, err := c.policy(port, control)
 	if err != nil {
 		return nil, err
@@ -128,6 +152,7 @@ func (c Config) Open(port int, control bool, pair tls.Certificate) (*Service, er
 		return nil, err
 	}
 	s := &Service{Host: host, roles: roles, accept: accept, cookie: fmt.Sprintf("__Host-mayak-%d", port), sessions: make(map[string]*session)}
+	s.Local = local
 	_, realm, _ := strings.Cut(c.SPN, "@")
 	if c.Directory != "" {
 		s.admins = make(map[string]bool)

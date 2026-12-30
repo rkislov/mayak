@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Маяк · Вход</title>
+<link rel="stylesheet" href="/mayak.css">
+<body>
+<main class="min-h-dvh flex items-center justify-center px-3 py-6 sm:p-8">
+ <div class="w-full max-w-[440px] grid gap-5">
+  <section class="tile min-w-0 p-3">
+   <div class="hero relative overflow-hidden rounded-2xl flex items-center h-32 sm:h-40">
+    <svg class="absolute inset-0 w-full h-full" viewBox="0 0 416 160" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+     <defs>
+      <linearGradient id="beam"><stop stop-color="var(--sun)" stop-opacity="0"/><stop offset="1" stop-color="var(--sun)" stop-opacity=".85"/></linearGradient>
+     </defs>
+     <circle cx="324" cy="75" r="72" fill="var(--glow)" opacity=".16"/>
+     <circle cx="324" cy="75" r="56" fill="var(--glow)" opacity=".25"/>
+     <circle cx="324" cy="75" r="40" fill="var(--sun)"/>
+     <path fill="var(--glow)" d="M67 154 139 112 177 121 239 70 308 123 382 61 416 83V160H67Z"/>
+     <path fill="var(--ridge)" d="M0 122 90 106 174 124 237 103 298 121 416 81V160H0Z"/>
+     <path fill="var(--sky)" opacity=".7" d="M0 108 147 134 206 117 328 143 396 108 416 121V160H0Z"/>
+     <path fill="url(#beam)" d="M89 0 294 52v9L89 85Z"/>
+     <path fill="var(--sky)" d="M287 49 302 37 317 49zM301 32h2v7h-2zM284 64h36v5h-36zM291 51h22v13h-22zM293 70h18l5 56h-28z"/>
+     <path fill="var(--sun)" d="M294 53h4v9h-4zm6 0h4v9h-4zm6 0h4v9h-4zm-7 27h4v8h-4zm0 17h4v8h-4z"/>
+     <path fill="var(--sky)" d="M0 126 116 135 193 156 300 111 364 133 416 101V160H0Z"/>
+     <path fill="#081826" opacity=".42" d="M126 160 210 141 263 151 351 138 416 110V160Z"/>
+    </svg>
+    <div class="relative ml-5 sm:ml-7 flex items-center gap-2 text-white text-3xl font-bold tracking-tight">
+     <svg width="32" height="34" viewBox="0 0 36 38" fill="currentColor" aria-hidden="true"><path d="M18 1 8 8h20zM1 8l8 3v4l-8 3zm34 0-8 3v4l8 3zM11 10h14v7H11zm4 1v5h6v-5zM8 19h20v3H8zm5 4h10l3 11H10zm4 2v5h2v-5zM6 35h24v3H6z" fill-rule="evenodd"/></svg>
+     Маяк
+    </div>
+   </div>
+   <form id="login" method="post" action="/login" class="grid gap-4 px-3 sm:px-6 pt-6 pb-4 sm:pb-6">
+    <h1 class="text-xl font-semibold">Вход в локальную учётную запись</h1>
+    {{if .Error}}<p class="bg-soft text-accent rounded-xl p-3 text-sm break-words" role="alert">{{.Error}}</p>{{end}}
+    <label class="ad-label">Имя пользователя<input id="username" class="ad-field text-base" name="username" required autofocus autocomplete="username" spellcheck="false" autocapitalize="none"></label>
+    <label class="ad-label">Пароль<input id="password" class="ad-field text-base" name="password" type="password" required autocomplete="current-password"></label>
+    <button class="choice ad-primary mt-2" type="submit">Войти</button>
+    {{if .Kerberos}}<a class="choice bg-soft text-accent" href="/">Войти через Kerberos</a>{{end}}
+   </form>
+  </section>
+  <fieldset class="tile flex justify-evenly p-1 mx-auto min-w-0">
+   <legend class="sr-only">Цветовая гамма</legend>
+   <label class="choice max-sm:px-2"><input class="sr-only" type="radio" name="theme" id="sea" checked><i class="bg-[#00877d]"></i>Фьорд</label>
+   <label class="choice max-sm:px-2"><input class="sr-only" type="radio" name="theme" id="night"><i class="bg-[#9473ed]"></i>Сумерки</label>
+   <label class="choice max-sm:px-2"><input class="sr-only" type="radio" name="theme" id="sand"><i class="bg-[#d26746]"></i>Дюна</label>
+  </fieldset>
+ </div>
+</main></body></html>
