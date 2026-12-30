@@ -3,7 +3,31 @@
   let entries = [], protocol = '', opening = false, previous;
   const dialog = el('native-dialog');
   const download = el('native-download');
+  const notice = el('db-notice');
   let grant;
+
+  function warnRecording(d,native) {
+    if (notice.open || opening) return;
+    el('db-notice-target').textContent = d.name + ' · ' + protocolName(d.protocol) + ' · ' + d.database;
+    el('db-notice-message').textContent = 'Администраторы видят события подключения, запросы и решения правил доступа. ' +
+      (native ? 'Журнал отражает обмен с сервером базы данных.' :
+        'В SQL-редакторе также записываются действия для воспроизведения сеанса. Другие окна не захватываются.');
+    el('db-notice-continue').onclick = () => {
+      notice.close();
+      const current = entries.find(item => item.id === d.id && item.protocol === d.protocol &&
+        item.database === d.database && item.control === d.control && (native ? item.native : item.available));
+      if (!current) {
+        el('launch-error').textContent = 'Права изменились. Проверьте список подключений.';
+        return;
+      }
+      if (native) requestNative(current);
+      else sqlEditor.open(current);
+    };
+    notice.showModal();
+  }
+  el('db-notice-back').onclick = () => notice.close();
+  notice.onclose = () => { if (!notice.open && notice.isConnected) el('db-notice-continue').onclick = null; };
+  window.addEventListener('pagehide',() => notice.close());
 
   function reveal(visible) {
     el('native-reveal').setAttribute('aria-pressed',String(visible));
@@ -22,7 +46,9 @@
     download.hidden = true;
     if (!dialog.isConnected) return;
     el('native-details').hidden = true;
-    for (const id of ['native-code','native-user','native-expires','native-copy-status','ssh-command','ssh-fingerprint']) el(id).textContent = '';
+    for (const id of ['native-code','native-user','native-expires','native-copy-status','ssh-command','ssh-fingerprint',
+      'db-command','db-host','db-port','db-name','db-tls']) el(id).textContent = '';
+    el('db-details').querySelector('details').open = false;
     el('native-status').textContent = message;
   }
   function closeNative() {
@@ -58,6 +84,7 @@
   el('native-copy-user').onclick = () => copyCredential('native-user','Логин скопирован.');
   el('native-copy-code').onclick = () => copyCredential('native-code','Пароль скопирован.');
   el('copy-ssh').onclick = () => copyCredential('ssh-command','Команда скопирована.');
+  el('copy-db').onclick = () => copyCredential('db-command','Команда скопирована.');
   download.onclick = event => { if (!remaining()) event.preventDefault(); };
   el('account')?.addEventListener('submit',closeNative);
   document.addEventListener('signedout',closeNative);
@@ -65,31 +92,53 @@
     if (remaining() && document.hidden) reveal(false);
   });
 
-  function sshCommand({host,port,username,fingerprint}) {
+  function clientHost({host,port,username}) {
     // The result is intended for pasting into a shell. Only simple non-option
     // arguments are valid here, even when the response comes from our own API.
     if (typeof host !== 'string' || typeof username !== 'string' ||
         !/^[a-z0-9_][a-z0-9_.-]*$/i.test(username) ||
-        !Number.isInteger(port) || port < 1 || port > 65535 ||
-        !/^SHA256:[a-z0-9+/]{43}=?$/i.test(fingerprint)) throw new Error();
+        !Number.isInteger(port) || port < 1 || port > 65535) throw new Error();
     if (/^\[[a-f0-9:.]+\]$/i.test(host)) host = host.slice(1,-1);
     if (!/^[a-z0-9][a-z0-9.-]*$/i.test(host) && !/^[a-f0-9:][a-f0-9:.]*:[a-f0-9:.]*$/i.test(host)) throw new Error();
-    return 'ssh -p ' + port + ' ' + username + '@' + host;
+    return host;
+  }
+  function databaseClient(d,data) {
+    const host = clientHost(data);
+    const {port,username,database} = data;
+    if (!database || database !== d.database) throw new Error();
+    const pg = d.protocol === 'postgres';
+    el('db-host').textContent = host;
+    el('db-port').textContent = port;
+    el('db-name').textContent = database;
+    el('db-tls').textContent = pg ? 'verify-full' : 'VERIFY_IDENTITY';
+    el('native-status').textContent = 'Для DBeaver включите проверку имени сервера и укажите доверенный CA прокси. Отключите дополнительные соединения и сохранение пароля.';
+    // Keep connection strings, options and shell syntax out of the generated command.
+    const safe = /^[a-z0-9_][a-z0-9_.-]*$/i.test(database);
+    el('db-details').querySelector('details').hidden = !safe;
+    if (!safe) return;
+    el('db-cli').textContent = (pg ? 'psql' : 'mysql') + ' для macOS и Linux';
+    el('db-command').textContent = pg ?
+      'PGSSLMODE=verify-full PGSSLROOTCERT=./mayak-ca.pem psql -X -W -v HISTFILE=/dev/null -h ' + host +
+        ' -p ' + port + ' -U ' + username + ' -d ' + database :
+      'MYSQL_HISTFILE=/dev/null mysql --no-defaults --protocol=TCP -A --ssl-mode=VERIFY_IDENTITY --ssl-ca=./mayak-ca.pem --host=' +
+        host + ' --port=' + port + ' --user=' + username + ' --database=' + database + ' --password';
   }
   async function requestNative(d) {
     if (dialog.open || opening) return;
     clearGrant();
     const ssh = d.protocol === 'ssh';
+    const db = isDatabase(d.protocol);
     const current = grant = {id:d.id,protocol:d.protocol,control:d.control,controller:new AbortController()};
     el('native-title').textContent = d.name;
-    el('native-protocol').textContent = ssh ? 'SSH · OpenSSH' : 'Microsoft RDP';
-    dialog.querySelector('use').setAttribute('href',ssh ? '#terminal' : '#screen');
-    el('native-status').textContent = ssh ? 'Проверяем доступ по SSH…' : 'Проверяем доступ и готовим файл .rdp…';
+    el('native-protocol').textContent = db ? protocolName(d.protocol) + ' · ' + databaseAccess(d.control) : ssh ? 'SSH · OpenSSH' : 'Microsoft RDP';
+    dialog.querySelector('use').setAttribute('href',protocolIcon(d.protocol));
+    el('native-status').textContent = ssh || db ? 'Проверяем доступ…' : 'Проверяем доступ и готовим файл .rdp…';
     el('ssh-details').hidden = !ssh;
+    el('db-details').hidden = !db;
     el('native-login').hidden = ssh;
     dialog.showModal();
     try {
-      const res = await fetch('/api/desktops/' + d.id + (ssh ? '/ssh/native' : '/native'),{
+      const res = await fetch('/api/desktops/' + d.id + (db ? '/db/native' : ssh ? '/ssh/native' : '/native'),{
         method:'POST', cache:'no-store', redirect:'error',
         signal:AbortSignal.any([current.controller.signal,AbortSignal.timeout(30000)])
       });
@@ -101,19 +150,21 @@
       const data = await res.json();
       if (current !== grant || !dialog.open) return;
       current.expires = Date.parse(data.expires);
-      if (!current.expires || !data.username || !data.code || (!ssh && !data.file)) throw new Error();
+      if (!current.expires || !data.username || !data.code || (!ssh && !db && !data.file)) throw new Error();
       if (!remaining()) return;
       current.code = data.code;
       reveal(false);
       el('native-details').hidden = false;
       current.timer = setInterval(remaining,1000);
       if (ssh) {
-        el('ssh-command').textContent = sshCommand(data);
+        if (!/^SHA256:[a-z0-9+/]{43}=?$/i.test(data.fingerprint)) throw new Error();
+        el('ssh-command').textContent = 'ssh -p ' + data.port + ' ' + data.username + '@' + clientHost(data);
         el('ssh-fingerprint').textContent = data.fingerprint;
         el('native-status').textContent = 'Выполните команду в терминале. Сверьте отпечаток ключа перед входом. Если он отличается, отмените подключение.';
         return;
       }
       el('native-user').textContent = data.username;
+      if (db) return databaseClient(d,data);
       el('native-status').textContent = 'Откройте файл .rdp в клиенте Microsoft и войдите с временными данными «Маяка».';
       const bytes = Uint8Array.from(atob(data.file),c => c.charCodeAt(0));
       download.download = /^[a-z0-9_-]+\.rdp$/i.test(data.filename) ? data.filename : 'mayak.rdp';
@@ -148,33 +199,46 @@
         if (art.dataset.art !== d.protocol) art.remove();
       }
       const ssh = d.protocol === 'ssh';
-      row.querySelector('use').setAttribute('href',ssh ? '#terminal' : d.protocol === 'rdp' ? '#screen' : '#box');
-      row.querySelector('p').textContent = d.protocol.toUpperCase();
+      const db = isDatabase(d.protocol);
+      row.querySelector('article').dataset.protocol = d.protocol;
+      row.querySelector('use').setAttribute('href',protocolIcon(d.protocol));
+      row.querySelector('p').textContent = protocolName(d.protocol);
       row.querySelector('h2').textContent = d.name;
-      row.querySelector('span').textContent = ssh ? 'Командная строка' : d.control ? 'Просмотр и управление' : 'Только просмотр';
+      row.querySelector('span').textContent = db ? d.database + ' · ' + databaseAccess(d.control) :
+        ssh ? 'Командная строка' : d.control ? 'Просмотр и управление' : 'Только просмотр';
       const open = row.querySelector('.browser-open');
-      if (ssh) {
-        open.textContent = 'Терминал';
-        open.setAttribute('aria-label','Открыть терминал · ' + d.name);
+      if (ssh || db) {
+        open.textContent = db ? 'SQL-редактор' : 'Терминал';
+        open.setAttribute('aria-label',(db ? 'Открыть SQL-редактор · ' : 'Открыть терминал · ') + d.name);
         open.setAttribute('aria-haspopup','dialog');
-        open.setAttribute('aria-controls','ssh-dialog');
+        open.setAttribute('aria-controls',db ? 'sql-dialog' : 'ssh-dialog');
       }
-      row.querySelector(ssh ? '.native-rdp' : '.native-ssh').remove();
-      const native = row.querySelector(ssh ? '.native-ssh' : '.native-rdp');
-      if ((d.protocol === 'rdp' || (ssh && d.control)) && d.native === true) {
-        if (!ssh) {
+      const native = row.querySelector(db ? '.native-db' : ssh ? '.native-ssh' : '.native-rdp');
+      for (const button of row.querySelectorAll('[aria-controls="native-dialog"]')) {
+        if (button !== native) button.remove();
+      }
+      if ((db || d.protocol === 'rdp' || (ssh && d.control)) && d.native === true) {
+        if (!ssh && !db) {
           open.textContent = 'В браузере';
           open.setAttribute('aria-label','Открыть в браузере · ' + d.name);
         }
-        native.setAttribute('aria-label',(ssh ? 'Открыть в SSH-клиенте · ' : 'Скачать .rdp · ') + d.name);
+        native.setAttribute('aria-label',(db ? 'Открыть в клиенте БД · ' : ssh ? 'Открыть в SSH-клиенте · ' : 'Скачать .rdp · ') + d.name);
         native.disabled = opening;
-        native.onclick = () => requestNative(d);
+        native.onclick = () => db ? warnRecording(d,true) : requestNative(d);
       } else native.remove();
+      if (d.agent) { open.textContent = 'Меню SSH · личный ключ'; open.setAttribute('aria-controls','ssh-menu'); open.setAttribute('aria-label','Вход с личным ключом · ' + d.name); }
       open.disabled = !d.available || opening || (ssh && !d.control);
-      if (!d.available) open.textContent = ssh ? 'Недоступно' : 'Порт не настроен';
+      if (!d.available) open.textContent = ssh || db ? 'Недоступно' : 'Порт не настроен';
       open.onclick = async () => {
         if (opening) return;
+        if (d.agent) {
+          const menu = el('ssh-menu-open');
+          if (menu && !menu.hidden && menu.dataset.agent === 'true') return menu.click();
+          el('launch-error').textContent = 'Для входа нужен открытый ключ SSH в локальной учётной записи. Проверьте настройки меню SSH.';
+          return;
+        }
         if (ssh) return sshTerminal.open(d);
+        if (db) return warnRecording(d,false);
         opening = true;
         el('launch-error').textContent = '';
         for (const item of el('desktops').querySelectorAll('button')) item.disabled = true;
@@ -210,6 +274,7 @@
         clearGrant('Права изменились. Закройте окно и проверьте список подключений.');
       }
       sshTerminal.sync(list);
+      sqlEditor.sync(list);
       el('summary').textContent = 'Доступно подключений · ' + list.length;
       const key = JSON.stringify(list);
       if (previous !== key) {

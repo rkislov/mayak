@@ -1,6 +1,7 @@
 (() => {
   const el = id => document.getElementById(id);
   const value = id => el(id).value.trim();
+  const usesViewer = protocol => protocol === 'rdp' || protocol === 'spice';
   const split = target => [target.slice(0,target.lastIndexOf(':')).replace(/^\[|\]$/g,''),target.slice(target.lastIndexOf(':')+1)];
   let data, original, busy = false;
   function notice(message) {
@@ -23,22 +24,23 @@
     data = next;
     el('capacity').textContent = 'Подключений ' + Object.keys(data.entries).length +
       (data.local ? '' : ' · Свободных портов RDP и SPICE ' + data.free);
-    el('add').disabled = !data.destinations?.some(d => data.free || d.protocol === 'ssh');
+    el('add').disabled = !data.destinations?.some(d => data.free || !usesViewer(d.protocol));
     el('list').replaceChildren();
-    if (!data.destinations?.length) return notice(data.local ? 'В конфигурации сервера нет разрешённых целей SSH.' :
+    if (!data.destinations?.length) return notice(data.local ? 'В конфигурации сервера нет разрешённых терминалов и баз данных.' :
       'Для добавления подключений задайте раздел publisher в конфигурации сервера.');
     if (!Object.keys(data.entries).length) return notice('Добавьте первое подключение и настройте права доступа.');
     for (const [key,d] of Object.entries(data.entries)) {
       const row = el('connection-card').content.cloneNode(true);
-      row.querySelector('use').setAttribute('href',d.protocol === 'ssh' ? '#terminal' : d.protocol === 'rdp' ? '#screen' : '#box');
+      row.querySelector('use').setAttribute('href',protocolIcon(d.protocol));
       row.querySelector('h2').textContent = d.name;
-      row.querySelector('p').textContent = [d.protocol.toUpperCase(),d.target,d.domain,d.user].filter(Boolean).join(' · ');
-      const mode = d.protocol === 'ssh' ? (d.auth === 'key' ? 'Закрытый ключ' : 'Пароль') :
+      row.querySelector('p').textContent = [protocolName(d.protocol),d.target,d.database,d.domain,d.user].filter(Boolean).join(' · ');
+      const mode = d.protocol === 'ssh' ? (d.auth === 'agent' ? 'Личный ключ' : d.auth === 'key' ? 'Закрытый ключ' : 'Пароль') :
         d.auth ? (d.auth === 'kerberos' ? 'Только Kerberos' : 'NLA · Negotiate') :
         ({auto:'Мышь автоматически',absolute:'Абсолютная мышь',relative:'Относительная мышь'})[d.mouse];
-      row.querySelector('small').textContent = [d.protocol === 'ssh' ? 'Терминал' : d.control ? 'Можно назначить управление' : 'Только просмотр',mode].join(' · ');
+      row.querySelector('small').textContent = isDatabase(d.protocol) ? databaseAccess(d.control) + ' · TLS' :
+        [d.protocol === 'ssh' ? 'Терминал' : d.control ? 'Можно назначить управление' : 'Только просмотр',mode].join(' · ');
       const link = row.querySelector('a');
-      if (data.local && d.protocol === 'ssh') {
+      if (data.local && !usesViewer(d.protocol)) {
         link.href = '/users';
         link.textContent = 'Права пользователей';
       } else if (data.local) link.remove();
@@ -56,7 +58,10 @@
     const host = value('host').replace(/^\[|\]$/g,'');
     const target = (host.includes(':') ? '['+host+']' : host) + ':' + value('port');
     const d = {protocol:value('protocol'),name:value('name'),target,control:el('control').checked};
-    if (d.protocol === 'rdp') {
+    if (isDatabase(d.protocol)) {
+      d.user = value('user');
+      d.database = value('database');
+    } else if (d.protocol === 'rdp') {
       d.user = value('user');
       d.domain = value('domain-name');
       d.auth = value('auth');
@@ -70,12 +75,23 @@
   function update() {
     const d = spec();
     const old = data.entries[original];
-    const changed = old && ['target','protocol','user','domain','auth'].some(k => (old[k] || '') !== (d[k] || ''));
+    const changed = old && ['target','protocol','user','domain','auth','database'].some(k => (old[k] || '') !== (d[k] || ''));
     const rdp = d.protocol === 'rdp';
     const ssh = d.protocol === 'ssh';
+    const db = isDatabase(d.protocol);
+    const agent = ssh && d.auth === 'agent';
     const key = ssh && d.auth === 'key';
-    el('identity-fields').hidden = !rdp && !ssh;
-    el('user-label').textContent = ssh ? 'Пользователь SSH' : 'Пользователь RDP';
+    el('identity-fields').hidden = d.protocol === 'spice';
+    el('user-label').textContent = db ? 'Роль в СУБД' : ssh ? 'Пользователь SSH' : 'Пользователь RDP';
+    el('db-target-field').hidden = el('db-name-field').hidden = el('db-access').hidden = !db;
+    el('db-destination').required = db;
+    el('destinations').hidden = db;
+    for (const id of ['user','host','port']) el(id).readOnly = db;
+    el('control-label').textContent = db ? 'Разрешить запись в базе данных' : 'Разрешить назначение управления';
+    el('control').disabled = db && !data.destinations[value('db-destination')]?.control;
+    el('db-access').textContent = 'Сертификат сервера и роль заданы в конфигурации. ' +
+      (d.control ? 'Для записи нужно начать транзакцию и подтвердить изменения.' :
+        el('control').disabled ? 'Для этой роли разрешено только чтение.' : 'Сейчас доступно только чтение.');
     el('ssh-fields').hidden = !ssh;
     el('domain-field').hidden = !rdp;
     el('rdp-fields').hidden = !rdp;
@@ -84,22 +100,43 @@
     el('mouse-field').hidden = d.protocol !== 'spice' || !d.control;
     el('control-field').hidden = ssh;
     el('ssh-access').hidden = !ssh;
-    el('secret-field').hidden = key;
+    el('secret-field').hidden = key || agent;
     el('key-field').hidden = !key;
-    el('secret-label').textContent = ssh ? 'Пароль SSH' : rdp ? 'Пароль RDP' : 'Билет SPICE';
-    el('secret').required = !key && (!old || changed);
+    el('secret-label').textContent = db ? 'Пароль роли в СУБД' : ssh ? 'Пароль SSH' : rdp ? 'Пароль RDP' : 'Билет SPICE';
+    el('secret').required = !agent && !key && (!old || changed);
     el('ssh-key').required = key && (!old || changed);
     el('secret').placeholder = el('ssh-key').placeholder = !old || changed ? 'Обязательно' : 'Пусто — оставить прежний';
     const rights = data.local ? 'Права пользователей' : 'Права групп';
-    el('hint').textContent = !old ? 'Новое подключение закрыто для всех. После сохранения выберите «' + rights + '».' :
-      old.protocol === 'ssh' ? (changed ? 'Введите новый секрет. Прежние права будут сняты. ' : '') +
-        'При смене пароля, ключа или любых параметров, кроме названия, нужно заново назначить локальный доступ к SSH.' :
+    el('hint').textContent = agent ? 'Только через меню SSH с ключом локальной учётной записи и ssh -A. Пароль и закрытый ключ не требуются.' : !old ? 'Новое подключение закрыто для всех. После сохранения выберите «' + rights + '».' :
+      !usesViewer(old.protocol) ? (changed ? 'Введите новый секрет. Прежние права будут сняты. ' : '') +
+        (db && old.control && !d.control && !data.local ? 'У групп AD останется только чтение. ' : '') +
+        'При смене секрета или любых параметров, кроме названия, нужно заново назначить локальный доступ.' :
       changed ? 'Цель или параметры входа изменились. Введите новый секрет. При сохранении прежние права групп будут сняты.' :
       old.control && !d.control ? 'Управление будет заменено просмотром у всех назначенных групп.' :
       'При смене параметров подключения или секрета текущий сеанс завершится. Переименование сохранит сеанс.';
   }
-  function options() {
+  function chooseDatabase() {
+    const target = data.destinations[value('db-destination')];
+    [el('host').value,el('port').value] = target ? split(target.target) : ['',''];
+    el('database').value = target?.database || '';
+    el('user').value = target?.user || '';
+    el('control').checked = false;
+  }
+  function options(old) {
     const list = data.destinations.filter(d => d.protocol === value('protocol'));
+    if (isDatabase(value('protocol'))) {
+      const select = el('db-destination');
+      select.replaceChildren(new Option('Выберите сервер, базу и роль',''));
+      for (const target of list) {
+        const label = [target.target,target.database,target.user,databaseAccess(target.control)].join(' · ');
+        select.add(new Option(label,data.destinations.indexOf(target)));
+      }
+      const selected = old ? list.find(t => ['target','database','user'].every(k => t[k] === old[k])) :
+        list.length === 1 ? list[0] : null;
+      if (selected) select.value = String(data.destinations.indexOf(selected));
+      chooseDatabase();
+      return;
+    }
     el('destinations').textContent = list.length ? 'Разрешены ' + list.map(d => d.target + (d.control ? '' : ' (просмотр)')).join(', ') : 'Нет разрешённых целей этого протокола';
     el('hosts').replaceChildren(...list.filter(d=>!d.target.startsWith('*')).map(d=>new Option(split(d.target)[0])));
     el('port').value = list.length === 1 ? split(list[0].target)[1] : {rdp:3389,spice:5901,ssh:22}[value('protocol')];
@@ -113,10 +150,10 @@
     el('form-error').hidden = true;
     for (const option of el('protocol').options) {
       option.disabled = option.value !== d?.protocol && (!data.destinations.some(dst => dst.protocol === option.value) ||
-        (!data.free && (!d || d.protocol === 'ssh') && option.value !== 'ssh'));
+        (!data.free && !usesViewer(d?.protocol) && usesViewer(option.value)));
     }
-    el('protocol').value = d?.protocol || (data.free ? data.destinations[0].protocol : 'ssh');
-    options();
+    el('protocol').value = d?.protocol || data.destinations.find(t => data.free || !usesViewer(t.protocol)).protocol;
+    options(d);
     if (d) {
       [el('host').value,el('port').value] = split(d.target);
       el('name').value = d.name;
@@ -134,7 +171,7 @@
     if (busy) return;
     busy = true;
     const dialog = el(remove ? 'remove-dialog' : 'dialog');
-    const edit = remove ? {original,remove} : {original,spec:spec(),secret:el('key-field').hidden ? el('secret').value : el('ssh-key').value};
+    const edit = remove ? {original,remove} : {original,spec:spec(),secret:el('key-field').hidden && el('secret-field').hidden ? '' : el('key-field').hidden ? el('secret').value : el('ssh-key').value};
     el('fields').disabled = true;
     for (const btn of dialog.querySelectorAll('button')) btn.disabled = true;
     try {
@@ -166,7 +203,12 @@
     el('secret').value = '';
     el('ssh-key').value = '';
   }
-  el('protocol').onchange = () => { options(); clearSecrets(); update(); };
+  el('protocol').onchange = () => {
+    el('user').value = el('domain-name').value = el('database').value = '';
+    el('control').checked = false;
+    options(); clearSecrets(); update();
+  };
+  el('db-destination').onchange = () => { chooseDatabase(); clearSecrets(); update(); };
   el('ssh-auth').onchange = () => { clearSecrets(); update(); };
   el('host').onchange = () => {
     const matching = data.destinations.filter(d => d.protocol === value('protocol') && split(d.target)[0] === value('host'));

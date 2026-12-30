@@ -45,11 +45,7 @@ func ValidFingerprint(pin string) bool {
 }
 
 func clientConfig(t Target) (*ssh.ClientConfig, error) {
-	pin := t.Fingerprint
-	if !ValidFingerprint(pin) {
-		return nil, ErrHostKey
-	}
-	if t.Address == "" || t.User == "" || len(t.Secret) == 0 {
+	if len(t.Secret) == 0 {
 		return nil, errors.New("ssh: incomplete target")
 	}
 	var auth ssh.AuthMethod
@@ -64,6 +60,17 @@ func clientConfig(t Target) (*ssh.ClientConfig, error) {
 		auth = ssh.PublicKeys(signer)
 	default:
 		return nil, errors.New("ssh: unsupported authentication method")
+	}
+	return pinnedConfig(t, auth)
+}
+
+func pinnedConfig(t Target, auth ssh.AuthMethod) (*ssh.ClientConfig, error) {
+	pin := t.Fingerprint
+	if !ValidFingerprint(pin) {
+		return nil, ErrHostKey
+	}
+	if t.Address == "" || t.User == "" {
+		return nil, errors.New("ssh: incomplete target")
 	}
 	return &ssh.ClientConfig{
 		User: t.User,
@@ -82,14 +89,15 @@ func clientConfig(t Target) (*ssh.ClientConfig, error) {
 
 // Shell combines the target's stdout and stderr into a single terminal stream.
 type Shell struct {
-	conn    net.Conn
-	session *ssh.Session
-	in      io.WriteCloser
-	out     *io.PipeReader
-	inputMu sync.Mutex
-	done    chan struct{}
-	status  int
-	err     error
+	initialCols, initialRows int
+	conn                     net.Conn
+	session                  *ssh.Session
+	in                       io.WriteCloser
+	out                      *io.PipeReader
+	inputMu                  sync.Mutex
+	done                     chan struct{}
+	status                   int
+	err                      error
 }
 
 // Open bounds setup (including PTY and shell requests) to 15 seconds. The
@@ -102,14 +110,34 @@ func Open(ctx context.Context, t Target, cols, rows int) (*Shell, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openConfigured(ctx, t.Address, cols, rows, cfg)
+}
+
+// OpenSigner authenticates with just the selected signer. No stored target
+// credentials or agent forwarding requests are sent to the destination.
+func OpenSigner(ctx context.Context, t Target, cols, rows int, signer ssh.Signer) (*Shell, error) {
+	if !ValidSize(cols, rows) {
+		return nil, errSize
+	}
+	if signer == nil || (t.Auth != "" && t.Auth != "agent") {
+		return nil, errors.New("ssh: expected agent authentication")
+	}
+	cfg, err := pinnedConfig(t, ssh.PublicKeys(signer))
+	if err != nil {
+		return nil, err
+	}
+	return openConfigured(ctx, t.Address, cols, rows, cfg)
+}
+
+func openConfigured(ctx context.Context, addr string, cols, rows int, cfg *ssh.ClientConfig) (*Shell, error) {
 	setup, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(setup, "tcp", t.Address)
+	conn, err := (&net.Dialer{}).DialContext(setup, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
 	r, w := io.Pipe()
-	s := &Shell{conn: conn, out: r, done: make(chan struct{})}
+	s := &Shell{conn: conn, out: r, done: make(chan struct{}), initialCols: cols, initialRows: rows}
 	stop := context.AfterFunc(ctx, func() { s.Close() })
 	started := false
 	defer func() {
@@ -122,7 +150,7 @@ func Open(ctx context.Context, t Target, cols, rows int) (*Shell, error) {
 	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, err
 	}
-	c, channels, requests, err := ssh.NewClientConn(conn, t.Address, cfg)
+	c, channels, requests, err := ssh.NewClientConn(conn, addr, cfg)
 	if err != nil {
 		return nil, err
 	}

@@ -27,6 +27,7 @@
 
   const dirty = () => state && JSON.stringify(draft) !== JSON.stringify(state.settings);
   const counts = (protocol,c) => protocol === 'ssh' ? 'Доступ к терминалу ' + (c?.control || 0) :
+    isDatabase(protocol) ? 'Только чтение ' + (c?.view || 0) + ' · Чтение и запись ' + (c?.control || 0) :
     'Просмотр ' + (c?.view || 0) + ' · Управление ' + (c?.control || 0);
   function controls() {
     if (!el('directory')) return;
@@ -71,17 +72,16 @@
       const item = make('button', 'ad-target');
       item.setAttribute('aria-pressed', String(current === key));
       item.dataset.protocol = desktop.protocol;
-      const symbol = desktop.protocol === 'ssh' ? 'terminal' : desktop.protocol === 'rdp' ? 'screen' : 'box';
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('class', 'size-6 fill-none stroke-current stroke-[1.7]');
       const use = document.createElementNS(svg.namespaceURI, 'use');
-      use.setAttribute('href', '#' + symbol);
+      use.setAttribute('href', protocolIcon(desktop.protocol));
       svg.append(use);
       const label = make('span', 'min-w-0');
       label.append(make('strong','text-sm block break-words',desktop.name),
-        make('span','block text-xs break-all mt-0.5',desktop.protocol.toUpperCase() + ' · ' + desktop.target));
+        make('span','block text-xs break-all mt-0.5',protocolName(desktop.protocol) + ' · ' + desktop.target));
       if (desktop.user) label.append(make('span','block text-xs break-all mt-0.5',
-        [desktop.domain, desktop.user].filter(Boolean).join(' / ')));
+        [desktop.database, desktop.domain, desktop.user].filter(Boolean).join(' / ')));
       item.append(svg, label);
       item.onclick = () => {
         current = key;
@@ -114,7 +114,10 @@
     page = Math.max(0, Math.min(page, pages - 1));
     text('group-count', 'Найдено групп ' + items.length + ' · Назначено ' + Object.keys(rules).length);
     const ssh = target.protocol === 'ssh';
-    text('permissions', ssh ? 'Терминал позволяет выполнять команды на сервере' : target.control ? '' : 'Только просмотр');
+    const db = isDatabase(target.protocol);
+    text('permissions', db ? databaseAccess(target.control) : ssh ? 'Терминал позволяет выполнять команды на сервере' : target.control ? '' : 'Только просмотр');
+    const choices = db ? [['','Нет'],['view','Чтение'],['control','Чтение и запись']] :
+      ssh ? [['','Нет'],['control','Терминал']] : [['','Нет'],['view','Просмотр'],['control','Управление']];
     el('pages').hidden = pages <= 1;
     el('previous').disabled = !page;
     el('next').disabled = page + 1 >= pages;
@@ -130,7 +133,6 @@
       const roles = make('div','ad-roles max-sm:w-full');
       roles.setAttribute('role','group');
       roles.setAttribute('aria-label',name);
-      const choices = ssh ? [['','Нет'],['control','Терминал']] : [['','Нет'],['view','Просмотр'],['control','Управление']];
       for (const [role,caption] of choices) {
         const button = make('button','',caption);
         button.dataset.role = role;
@@ -221,7 +223,7 @@
       totals.replaceChildren();
       for (const [key,d] of Object.entries(state.desktops)) {
         const line = make('div','rounded-xl bg-soft text-accent p-3 break-words');
-        line.append(make('strong','text-sm block',d.name + ' · ' + d.protocol.toUpperCase()),
+        line.append(make('strong','text-sm block',d.name + ' · ' + protocolName(d.protocol)),
           make('span','text-sm block',counts(d.protocol,snap?.counts[key])));
         totals.append(line);
       }

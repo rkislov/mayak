@@ -23,7 +23,7 @@ func admin(r *http.Request) bool {
 func WithDirectory(overview http.Handler, b *ad.Broker) http.Handler {
 	api := directoryAPI(b)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/portal.js" || r.URL.Path == "/terminal.js" || r.URL.Path == "/xterm.min.js" || strings.HasPrefix(r.URL.Path, "/api/desktops") {
+		if r.URL.Path == "/ssh-menu.js" || r.URL.Path == "/portal.js" || r.URL.Path == "/database.js" || r.URL.Path == "/terminal.js" || r.URL.Path == "/xterm.min.js" || strings.HasPrefix(r.URL.Path, "/api/desktops") {
 			if _, ok := webauth.Current(r); !ok {
 				w.WriteHeader(403)
 				return
@@ -31,7 +31,7 @@ func WithDirectory(overview http.Handler, b *ad.Broker) http.Handler {
 			api.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path != "/connections.js" && r.URL.Path != "/directory.js" && r.URL.Path != "/users.js" && !strings.HasPrefix(r.URL.Path, "/api/") {
+		if r.URL.Path != "/db-audit.js" && r.URL.Path != "/connections.js" && r.URL.Path != "/directory.js" && r.URL.Path != "/users.js" && !strings.HasPrefix(r.URL.Path, "/api/") {
 			overview.ServeHTTP(w, r)
 			return
 		}
@@ -52,7 +52,7 @@ func directoryAPI(b *ad.Broker) http.Handler {
 		m = b.Directory
 	}
 	mux := http.NewServeMux()
-	for _, file := range []string{"directory.js", "portal.js", "connections.js", "users.js", "terminal.js", "xterm.min.js"} {
+	for _, file := range []string{"directory.js", "portal.js", "connections.js", "users.js", "terminal.js", "database.js", "db-audit.js", "ssh-menu.js", "xterm.min.js"} {
 		mux.Handle("GET /"+file, http.FileServerFS(assets))
 	}
 	write := func(w http.ResponseWriter, data any) {
@@ -99,6 +99,13 @@ func directoryAPI(b *ad.Broker) http.Handler {
 		write(w, map[string]int{"port": port})
 	})
 	sshRoutes(mux, b)
+	databaseRoutes(mux, b)
+	dbAuditRoutes(mux, b)
+	mux.HandleFunc("GET /api/desktops/ssh-menu", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := webauth.Current(r)
+		w.Header().Set("Cache-Control", "no-store")
+		write(w, m.SSHMenuInfo(id.Visitor))
+	})
 	users := func(w http.ResponseWriter, r *http.Request) {
 		id, _ := webauth.Current(r)
 		if !id.Admin || !id.Local || m.Local == nil {
@@ -142,7 +149,7 @@ func directoryAPI(b *ad.Broker) http.Handler {
 		id, _ := webauth.Current(r)
 		if id.Local {
 			_, original := m.LocalInventory().Entries[e.Original]
-			if e.Original != "" && !original || !e.Remove && e.Spec.Protocol != "ssh" {
+			if e.Original != "" && !original || !e.Remove && !ad.LocalProtocol(e.Spec.Protocol) {
 				w.WriteHeader(403)
 				return
 			}

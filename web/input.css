@@ -90,3 +90,104 @@
  }
  body:has(#ssh-dialog[open]){overflow:hidden}
 }
+@source "./database.js";
+@layer components{
+ #connections .ad-field:read-only:not(select){@apply bg-soft}
+ body:has(#sql-dialog[open]){overflow:hidden}
+ #sql-dialog{@apply w-[min(96vw,1400px)] h-[min(94dvh,960px)] max-h-none max-w-none overflow-hidden}
+ #sql-dialog[open]{@apply flex flex-col}
+ #sql-workspace{@apply grid min-h-0 flex-1 p-3 gap-3;grid-template-columns: minmax(0,1fr);background:var(--bg)}
+ #sql-workspace:has(#sql-explorer:not([hidden])){grid-template-columns:minmax(200px,21%) minmax(0,1fr)}
+ #sql-main{grid-template-rows:minmax(205px,.9fr) minmax(135px,1.1fr)}
+ .sql-pane{@apply rounded-2xl overflow-hidden min-w-0 min-h-0 shadow-xs;background:var(--card)}
+ .sql-toolbar{@apply flex gap-1.5 items-center flex-wrap px-2 py-2}
+ .sql-toolbar .choice{@apply text-xs rounded-xl py-2 px-2.5 sm:px-3}
+ .sql-toolbar .choice:hover:not(:disabled),#sql-tree button:hover{@apply ring-1 ring-accent}
+ #sql-transaction{@apply pl-2}
+ #sql-transaction[data-active=true]{@apply text-accent font-bold}
+ #sql-tree summary{@apply flex items-center gap-2 text-sm text-accent bg-soft font-semibold rounded-xl p-2.5 break-all}
+ #sql-tree summary:before{content:'›';font-size:1.2rem}
+ #sql-tree details[open] summary:before{transform:rotate(90deg)}
+ #sql-tree details+details{@apply mt-1.5}
+ #sql-tree button{@apply block w-full cursor-pointer text-left text-sm rounded-lg font-mono p-2 pl-4 break-all}
+ .sql-code{@apply grid min-h-0 flex-1 border-y border-line;grid-template-columns:auto minmax(0,1fr)}
+ .sql-code :is(pre,textarea){
+  @apply font-mono text-sm leading-6 p-3 whitespace-pre;
+  font-variant-ligatures:none;tab-size:2;
+ }
+ #sql-lines{@apply overflow-hidden text-right text-muted select-none pb-8; background:var(--bg)}
+ #sql-highlight,#sql-query{@apply absolute inset-0 w-full h-full}
+ #sql-highlight{@apply overflow-hidden pointer-events-none pr-8 pb-8}
+ #sql-query{@apply resize-none bg-transparent overflow-auto;caret-color:var(--ink);color:transparent}
+ #sql-query:focus-visible{outline-offset:-2px}
+ #sql-query::placeholder{@apply text-muted}
+ #sql-query::selection{background:color-mix(in srgb,var(--accent) 25%,transparent)}
+ .sql-keyword{color:var(--accent)}
+ .sql-literal{color:#aa3e13}
+ .sql-number{color:#6450bf}
+ .sql-quote{color:#175eab}
+ .sql-comment{color:var(--muted)}
+ body:has(#night:checked) .sql-literal{color:#ffbd94}
+ body:has(#night:checked) .sql-number{color:#90dfbc}
+ body:has(#night:checked) .sql-quote{color:#82d8ff}
+ #sql-status:not(:empty){@apply mx-3 mb-3 rounded-xl px-3 py-2 text-accent bg-soft}
+ #sql-status[data-error=true]{color:var(--ink);border-inline-start:4px solid #d16643}
+ #sql-results table{@apply text-sm w-max min-w-full text-left border-separate border-spacing-0}
+ #sql-results :is(th,td){@apply px-3 py-2 border-b border-line align-top font-mono whitespace-pre-wrap max-w-sm;overflow-wrap:anywhere}
+ #sql-results thead th{@apply sticky top-0 text-accent bg-soft font-semibold}
+ #sql-results th:first-child{@apply w-14 whitespace-nowrap text-right}
+ #sql-results tbody th{@apply text-muted font-normal text-xs text-right align-middle}
+ #sql-results td[data-null]{@apply italic text-muted}
+ #sql-results tbody tr:hover{@apply bg-soft}
+ @media (max-width:767px){
+  #sql-dialog{@apply w-screen h-dvh rounded-none}
+  #sql-dialog header{@apply py-2}
+  #sql-workspace{@apply p-1.5 relative}
+  #sql-main{@apply gap-1.5}
+  #sql-workspace:has(#sql-explorer:not([hidden])){grid-template-columns:minmax(0,1fr)}
+  #sql-explorer{@apply absolute inset-1.5 top-14 z-10 shadow-xl border border-line}
+  #sql-toggle[aria-expanded=true]{@apply bg-soft text-accent}
+  .sql-toolbar{@apply p-1.5 gap-1}
+  .sql-toolbar .choice{@apply px-2 gap-1}
+  #sql-transaction{@apply pl-1}
+  .sql-code :is(pre,textarea){@apply text-base px-2}
+ }
+ @media (max-height:510px){
+  #sql-workspace{@apply overflow-auto}
+  #sql-main{min-height:360px}
+ }
+ @media (forced-colors:active){
+  #sql-highlight{display:none}
+  #sql-query{color:CanvasText}
+ }
+}
+@source "./db-audit.js";
+@layer components{
+ #sql-results tbody tr[aria-selected=true]{@apply bg-soft text-accent}
+ #sql-results tbody tr{cursor:pointer}
+ #audit-count[data-warn=true]{@apply bg-orange-100 text-orange-900}
+ body:has(#db-audit[open]){overflow:hidden}
+ #db-audit{@apply w-[min(97vw,1580px)] h-[95dvh] max-w-none max-h-none overflow-hidden}
+ #db-audit[open]{@apply flex flex-col}
+ #db-audit .choice{@apply text-xs rounded-xl py-2 px-3}
+ #audit-layout{@apply grid gap-3 p-3 flex-1 min-h-0;grid-template-columns: minmax(255px,22%) minmax(0,1fr) minmax(215px,19%);background:var(--bg)}
+ #audit-layout .ad-roles button{@apply px-1}
+ #audit-status:not(:empty){@apply pb-2}
+ #audit-list button,#audit-timeline button{@apply cursor-pointer text-left rounded-xl p-2.5 text-sm break-words min-w-0 border border-line}
+ #audit-list button:hover,#audit-timeline button:hover{@apply border-accent}
+ #audit-layout button[aria-current=true]{@apply border-accent bg-soft text-accent}
+ #audit-layout button[data-warning=true]{border-inline-start:4px solid #e57a39}
+ #audit-detail>*{@apply min-w-0}
+ #audit-detail pre{@apply rounded-xl text-sm whitespace-pre-wrap p-3 overflow-auto max-h-56;overflow-wrap:anywhere;background:var(--bg)}
+ #audit-detail table{@apply w-max min-w-full text-xs text-left}
+ #audit-detail :is(th,td){@apply px-3 py-2 border-b border-line max-w-xs whitespace-pre-wrap align-top font-mono;overflow-wrap:anywhere}
+ #audit-detail th{@apply text-accent bg-soft sticky top-0}
+ #audit-detail [data-null]{@apply italic text-muted}
+ @media (max-width:1023px){
+  #db-audit{@apply w-screen h-dvh rounded-none overflow-auto}
+  #audit-layout{@apply flex flex-col flex-none}
+  #audit-layout aside{@apply max-h-72}
+  #audit-inspector{overflow:visible}
+  #audit-canvas{max-height:50dvh;object-fit:contain}
+ }
+}

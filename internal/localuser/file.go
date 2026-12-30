@@ -36,10 +36,18 @@ func (d database) validate() error {
 		return errInvalidFile
 	}
 	ids, names := map[string]bool{}, map[string]bool{}
+	keys := map[string]bool{}
 	hasAdmin := false
 	for _, a := range d.Users {
 		if !usernameRE.MatchString(a.Username) {
 			return errUsername
+		}
+		if a.PublicKey != "" {
+			key, err := publicKey(a.PublicKey)
+			if err != nil || key != a.PublicKey || keys[key] {
+				return errors.New("проверьте открытый ключ SSH и его уникальность")
+			}
+			keys[key] = true
 		}
 		if names[a.Username] {
 			return errors.New("это имя пользователя уже занято")

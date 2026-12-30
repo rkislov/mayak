@@ -23,8 +23,8 @@ func testManager(t *testing.T) *Manager {
 		StateDir:    dir,
 		Connections: []connection{{"dc.lab.example:636", "reader@lab.example", "/private/ca", "/private/password"}},
 		Desktops: []Desktop{
-			{Scope{"rdp", "host:3389", "alice", "LAB"}, "Office", true, 0},
-			{Scope{"spice", "console:5901", "", ""}, "Lab", false, 0},
+			{Scope{Protocol: "rdp", Target: "host:3389", User: "alice", Domain: "LAB"}, "Office", true, 0},
+			{Scope{Protocol: "spice", Target: "console:5901"}, "Lab", false, 0},
 		},
 	}
 	m, err := newManager(c, realm)

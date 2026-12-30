@@ -69,12 +69,12 @@ func (b *Broker) IssueSSH(v Visitor, id string, done <-chan struct{}, native boo
 	}
 	s := &sshSession{visitor: v, id: id, done: done, activated: make(chan struct{})}
 	p, ok := s.current(b.Directory)
-	if !ok {
+	if !ok || p.Auth == "agent" {
 		return empty, ErrHidden
 	}
 	s.instance = p.Instance
 	cfg := b.Directory.cat.Publisher.SSH
-	if native && (cfg == nil || cfg.signer == nil) {
+	if native && (cfg == nil || cfg.signer == nil || len(cfg.Ports) == 0) {
 		return empty, ErrHidden
 	}
 	if len(b.ssh) >= 256 {

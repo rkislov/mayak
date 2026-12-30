@@ -28,6 +28,9 @@ type Broker struct {
 	nativeWG  sync.WaitGroup
 	ssh       map[string]*sshSession
 	sshWG     sync.WaitGroup
+	stopMenu  context.CancelFunc
+	db        map[string]*dbSession
+	dbWG      sync.WaitGroup
 }
 
 type process struct {
@@ -185,6 +188,11 @@ func (b *Broker) Reconcile() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	m := b.Directory
+	for _, s := range b.db {
+		if _, ok := s.current(); b.closed || !ok {
+			s.cancel()
+		}
+	}
 	for _, s := range b.ssh {
 		if _, ok := s.current(m); b.closed || !ok {
 			s.cancel()
@@ -216,8 +224,15 @@ func (b *Broker) Reconcile() {
 func (b *Broker) Close() {
 	b.mu.Lock()
 	b.closed = true
+	if b.stopMenu != nil {
+		b.stopMenu()
+	}
 	b.mu.Unlock()
 	b.Reconcile()
 	b.nativeWG.Wait()
 	b.sshWG.Wait()
+	b.dbWG.Wait()
+	if b.Directory != nil && b.Directory.audit != nil {
+		b.Directory.audit.Close()
+	}
 }

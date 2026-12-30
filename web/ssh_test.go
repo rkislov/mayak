@@ -1,23 +1,14 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/http/cookiejar"
-	"net/http/httptest"
-	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +17,6 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"github.com/rkislov/mayak/internal/ad"
 	"github.com/rkislov/mayak/internal/localuser"
-	"github.com/rkislov/mayak/internal/webauth"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -99,96 +89,11 @@ func sshEcho(t *testing.T, password string) (string, string, <-chan struct{}) {
 }
 
 func TestLocalPortalSSH(t *testing.T) {
-	dir := t.TempDir()
-	users, key, catalog := filepath.Join(dir, "users.json"), filepath.Join(dir, "key"), filepath.Join(dir, "catalog.json")
-	adminPass, userPass, remotePass := rand.Text(), rand.Text(), rand.Text()
-	if err := localuser.Init(users, "admin", adminPass); err != nil {
-		t.Fatal(err)
-	}
+	remotePass := rand.Text()
 	target, pin, disconnected := sshEcho(t, remotePass)
-	data, err := json.Marshal(map[string]any{
-		"state_dir": filepath.Join(dir, "state"),
-		"publisher": map[string]any{"key_file": key, "destinations": []map[string]any{
-			{"protocol": "ssh", "target": target, "host_key": pin, "control": true},
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(catalog, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	secret := make([]byte, 32)
-	rand.Read(secret)
-	if err = os.WriteFile(key, secret, 0600); err != nil {
-		t.Fatal(err)
-	}
-	m, err := ad.OpenManager(catalog, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewUnstartedServer(nil)
-	t.Cleanup(srv.Close)
-	cfg := webauth.Config{Host: "127.0.0.1", Local: users, Directory: catalog}
-	s, err := cfg.Open(srv.Listener.Addr().(*net.TCPAddr).Port, false, tls.Certificate{Leaf: &x509.Certificate{IPAddresses: []net.IP{net.ParseIP(cfg.Host)}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	m.Local, s.Directory, s.LoginPage = s.Local, m, LoginPage
-	b := &ad.Broker{Directory: m}
-	t.Cleanup(b.Close)
-	srv.Config.Handler = s.Protect(WithDirectory(Preview(dir, ""), b))
-	srv.StartTLS()
-
-	request := func(c *http.Client, method, path string, body any, status int, out any) {
-		t.Helper()
-		typ, payload := "application/json", []byte{}
-		if form, ok := body.(url.Values); ok {
-			typ, payload = "application/x-www-form-urlencoded", []byte(form.Encode())
-		} else if body != nil {
-			var err error
-			payload, err = json.Marshal(body)
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, bytes.NewReader(payload))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Content-Type", typ)
-		req.Header.Set("Origin", srv.URL)
-		res, err := c.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		if res.StatusCode != status {
-			t.Fatalf("%s %s: got %d, want %d", method, path, res.StatusCode, status)
-		}
-		data, err := io.ReadAll(res.Body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, hidden := range []string{userPass, adminPass, remotePass, "$2a$"} {
-			if bytes.Contains(data, []byte(hidden)) {
-				t.Fatalf("sensitive data in %s", path)
-			}
-		}
-		if out != nil {
-			if err := json.Unmarshal(data, out); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	login := func(name, pass string) *http.Client {
-		t.Helper()
-		jar, _ := cookiejar.New(nil)
-		c := &http.Client{Transport: srv.Client().Transport, Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		request(c, "POST", "/login", url.Values{"username": {name}, "password": {pass}}, 303, nil)
-		return c
-	}
-	admin := login("admin", adminPass)
+	srv, request, login, admin, userPass := testPortal(t, map[string]any{"destinations": []map[string]any{
+		{"protocol": "ssh", "target": target, "host_key": pin, "control": true},
+	}}, remotePass)
 	request(admin, "GET", "/api/directory", nil, 403, nil)
 	spec := ad.Spec{Name: "Linux", Scope: ad.Scope{Protocol: "ssh", Target: target, User: "target"}, Auth: "password", Control: true}
 	request(admin, "PUT", "/api/connections", ad.Edit{Revision: "initial", Spec: spec, Secret: remotePass}, 200, nil)

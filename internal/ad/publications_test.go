@@ -37,7 +37,7 @@ func publisherManager(t *testing.T) *Manager {
 }
 
 func rdpSpec() Spec {
-	return Spec{Scope: Scope{"rdp", "pc.lab.example:3389", "alice", "lab.example"}, Name: "RDP", Auth: "kerberos", Control: true}
+	return Spec{Scope: Scope{Protocol: "rdp", Target: "pc.lab.example:3389", User: "alice", Domain: "lab.example"}, Name: "RDP", Auth: "kerberos", Control: true}
 }
 
 func TestPublicationLifecycle(t *testing.T) {

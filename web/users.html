@@ -3,7 +3,7 @@
   <div>
    <a class="text-sm text-accent font-medium" href="/">← Мои подключения</a>
    <h1 class="text-3xl tracking-tight font-semibold mt-1">Пользователи</h1>
-   <p class="text-sm text-muted mt-2">Локальные учётные записи и права на подключение по SSH.</p>
+   <p class="text-sm text-muted mt-2">Локальные учётные записи и права доступа к терминалам и базам данных.</p>
   </div>
   <div class="flex gap-2 flex-wrap">
    <a class="choice tile text-accent" href="/connections">Подключения</a>
@@ -38,13 +38,17 @@
      <input id="password" class="ad-field" type="password" autocomplete="new-password" maxlength="72" aria-describedby="password-hint">
      <span id="password-hint" class="text-xs font-normal text-muted">От 12 до 72 байт. Буквы кириллицы занимают по 2 байта.</span>
     </label>
+    <label class="ad-label">Открытый ключ для входа в меню SSH
+     <input id="public-key" class="ad-field font-mono" maxlength="8192" autocomplete="off" placeholder="ssh-ed25519 …" spellcheck="false">
+     <span class="text-xs font-normal text-muted">Необязательно. Вставьте содержимое файла .pub. Чтобы отозвать ключ, очистите поле.</span>
+    </label>
     <div class="flex flex-wrap gap-x-6 gap-y-3">
      <label class="flex items-center gap-2 text-sm font-medium cursor-pointer"><input id="admin" class="size-4 accent-accent" type="checkbox">Администратор</label>
      <label class="flex items-center gap-2 text-sm font-medium cursor-pointer"><input id="disabled" class="size-4 accent-accent" type="checkbox">Заблокировать вход</label>
     </div>
     <fieldset class="border-t border-line pt-3 min-w-0">
-     <legend class="pr-3 text-sm font-semibold">Доступ по SSH</legend>
-     <p class="text-xs text-muted mb-2">Пользователь сможет выполнять команды на выбранных серверах.</p>
+     <legend class="pr-3 text-sm font-semibold">Доступ к подключениям</legend>
+     <p class="text-xs text-muted mb-2">Для баз данных действует режим выбранного подключения. SSH позволяет выполнять команды на сервере.</p>
      <div id="grants" class="grid gap-2 max-h-56 overflow-y-auto"></div>
     </fieldset>
     <p id="self-warning" class="text-sm rounded-xl p-3 bg-soft text-accent" hidden>Вы меняете свою учётную запись. После сохранения потребуется войти снова.</p>

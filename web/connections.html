@@ -30,8 +30,11 @@
    <fieldset id="fields" class="grid gap-4 min-w-0">
     <div class="grid grid-cols-2 gap-3">
      <label class="ad-label">Название<input class="ad-field" id="name" required maxlength="100" placeholder="Например, Финансы"></label>
-     <label class="ad-label">Протокол<select class="ad-field" id="protocol"><option value="rdp">RDP</option><option value="spice">SPICE</option><option value="ssh">SSH</option></select></label>
+     <label class="ad-label">Протокол<select class="ad-field" id="protocol"><option value="rdp">RDP</option><option value="spice">SPICE</option><option value="ssh">SSH</option><option value="postgres">PostgreSQL</option><option value="mysql">MySQL</option></select></label>
     </div>
+    <label class="ad-label" id="db-target-field" hidden>Разрешённая цель
+     <select class="ad-field" id="db-destination"></select>
+    </label>
     <div class="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
      <label class="ad-label">Сервер<input class="ad-field" id="host" list="hosts" required placeholder="server.lab.example" maxlength="253" spellcheck="false"></label>
      <datalist id="hosts"></datalist>
@@ -40,16 +43,18 @@
     <p class="text-xs text-muted break-words" id="destinations"></p>
     <div class="grid sm:grid-cols-2 gap-3" id="identity-fields">
      <label class="ad-label"><span id="user-label"></span><input class="ad-field" id="user" maxlength="128" spellcheck="false" autocapitalize="none" autocomplete="off"></label>
+     <label class="ad-label" id="db-name-field" hidden>База данных<input class="ad-field" id="database" readonly></label>
      <label class="ad-label" id="domain-field">Домен<input class="ad-field" id="domain-name" maxlength="253" spellcheck="false" placeholder="Необязательно"></label>
      <label class="ad-label sm:col-span-2" id="rdp-fields">Вход RDP<select id="auth" class="ad-field"><option value="negotiate">NLA · Negotiate</option><option value="kerberos">NLA · Только Kerberos</option></select></label>
-     <label class="ad-label" id="ssh-fields">Вход SSH<select id="ssh-auth" class="ad-field"><option value="password">Пароль</option><option value="key">Закрытый ключ</option></select></label>
+     <label class="ad-label" id="ssh-fields">Вход SSH<select id="ssh-auth" class="ad-field"><option value="password">Пароль</option><option value="key">Закрытый ключ</option><option value="agent">Личный ключ через ssh-agent</option></select></label>
     </div>
     <label class="ad-label" id="secret-field"><span id="secret-label"></span><input id="secret" class="ad-field" type="password" autocomplete="new-password"></label>
     <label class="ad-label" id="key-field">Закрытый ключ SSH
      <textarea id="ssh-key" class="ad-field resize-y font-mono" rows="4" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></textarea>
      <span class="text-xs font-normal text-muted">Вставьте ключ PEM или OpenSSH без парольной фразы, включая строки BEGIN и END.</span>
     </label>
-    <label class="flex items-center gap-3 text-sm font-medium" id="control-field"><input id="control" class="size-4 accent-accent" type="checkbox">Разрешить назначение управления</label>
+    <label class="flex items-center gap-3 text-sm font-medium" id="control-field"><input id="control" class="size-4 accent-accent" type="checkbox"><span id="control-label">Разрешить назначение управления</span></label>
+    <p id="db-access" class="text-sm text-muted" hidden></p>
     <p id="ssh-access" class="text-sm text-muted">Доступ по SSH позволяет выполнять команды от имени указанного пользователя.</p>
     <label id="mouse-field" class="ad-label">Мышь SPICE<select id="mouse" class="ad-field"><option value="auto">Автоматически</option><option value="absolute">Абсолютный режим</option><option value="relative">Относительный режим</option></select></label>
     <p id="hint" class="text-sm rounded-xl p-3 bg-soft text-accent"></p>

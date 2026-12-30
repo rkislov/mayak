@@ -4,14 +4,23 @@
    <h1 class="text-3xl tracking-tight font-semibold">Мои подключения</h1>
    <p class="text-sm text-muted mt-2" id="summary" role="status">Загружаем доступные подключения…</p>
   </div>
-  <!--manage-->
+  <div class="flex flex-wrap gap-2">
+   <!--ssh-menu-->
+   <button id="db-audit-open" class="tile choice text-accent" aria-haspopup="dialog" aria-controls="db-audit" hidden>
+    <svg viewBox="0 0 24 24" class="size-5 fill-none stroke-current stroke-2" aria-hidden="true"><use href="#pulse"/></svg>
+    Аудит БД <span id="audit-count" class="rounded-full bg-soft px-2 py-1 text-xs tabular-nums" aria-live="polite"></span>
+   </button>
+   <!--manage-->
+  </div>
  </div>
  <div class="tile p-3 flex flex-wrap gap-3 justify-between items-center" id="filters" hidden>
-  <div id="protocols" class="flex items-center bg-soft rounded-2xl p-1" role="group" aria-label="Протокол">
+  <div id="protocols" class="flex flex-wrap items-center bg-soft rounded-2xl p-1" role="group" aria-label="Протокол">
    <button class="filter" data-filter="" aria-pressed="true">Все</button>
    <button class="filter" data-filter="rdp" aria-pressed="false">RDP</button>
    <button class="filter" data-filter="spice" aria-pressed="false">SPICE</button>
    <button class="filter" data-filter="ssh" aria-pressed="false">SSH</button>
+   <button class="filter" data-filter="postgres" aria-pressed="false">PostgreSQL</button>
+   <button class="filter" data-filter="mysql" aria-pressed="false">MySQL</button>
   </div>
   <input id="find-desktop" type="search" class="ad-field sm:max-w-xs" placeholder="Найти подключение" aria-label="Поиск по названию">
  </div>
@@ -50,6 +59,25 @@
      <path d="M157 100H224M208 109H263M250 98H282" stroke="var(--glow)" stroke-width="2" opacity=".72"/>
      <path d="M0 114Q105 98 220 119T340 107V128H0Z" fill="var(--sky)"/>
     </svg>
+    <svg data-art="postgres" viewBox="0 0 340 128" preserveAspectRatio="xMidYMid slice" class="absolute inset-0 w-full h-full" aria-hidden="true">
+     <circle cx="238" cy="48" r="37" fill="var(--glow)" opacity=".15"/>
+     <circle cx="238" cy="48" r="25" fill="var(--sun)"/>
+     <path d="M0 94 124 67 219 85 310 56 340 66V128H0Z" fill="var(--sky)"/>
+     <path d="M0 84Q128 67 212 101L340 80V128H0Z" fill="var(--ridge)"/>
+     <path d="M136 66H327M136 72H327M159 72V128M207 72V128M255 72V128M303 72V128" stroke="var(--sky)" stroke-width="5"/>
+     <path d="M159 100C159 66 207 66 207 100 207 66 255 66 255 100 255 66 303 66 303 100" fill="none" stroke="var(--sky)" stroke-width="7"/>
+     <path d="M0 98 144 62 175 108 286 119 324 58 340 54V128H0Z" fill="var(--sky)"/>
+     <path d="M196 98H231M217 104H238M236 111H275" stroke="var(--glow)" opacity=".72"/>
+    </svg>
+    <svg data-art="mysql" viewBox="0 0 340 128" preserveAspectRatio="xMidYMid slice" class="absolute inset-0 w-full h-full" aria-hidden="true">
+     <circle cx="292" cy="43" r="25" fill="var(--sun)"/>
+     <path d="M0 78 145 54 265 76 326 52 340 60V128H0Z" fill="var(--sky)"/>
+     <path d="M0 97Q126 68 209 87T340 80V128H0Z" fill="var(--ridge)"/>
+     <path d="M0 105 165 80 192 84 235 59 273 87 289 91 340 112V128H0Z" fill="var(--sky)"/>
+     <g fill="var(--sky)"><path d="M224 49 240 31 256 49ZM227 51H253V74H227ZM173 70 196 43 219 70ZM180 72H212V94H180ZM255 66 269 52 283 66ZM258 68H280V89H258Z"/></g>
+     <path d="M234 55h5v7h-5zm9 0h5v7h-5zm-56 22h6v7h-6zm13 0h6v7h-6zm65-5h7v7h-7z" fill="var(--sun)"/>
+     <path d="M86 120Q210 90 340 121V128H86Z" fill="var(--ridge)"/>
+    </svg>
     <div class="absolute top-5 left-5 text-white">
      <svg class="size-8 stroke-current stroke-[1.6] fill-none" viewBox="0 0 24 24"><use/></svg>
      <p class="mt-2 text-sm font-bold tracking-widest"></p>
@@ -57,7 +85,7 @@
    </div>
    <div class="px-2">
     <h2 class="text-xl font-semibold break-words"></h2>
-    <span class="inline-flex mt-2 rounded-full bg-soft text-accent text-xs font-medium px-3 py-1.5"></span>
+    <span class="inline-block max-w-full break-words mt-2 rounded-full bg-soft text-accent text-xs font-medium px-3 py-1.5"></span>
    </div>
    <div class="portal-actions">
     <button class="choice ad-primary browser-open">Подключиться</button>
@@ -68,6 +96,10 @@
     <button class="choice native-ssh bg-soft text-accent" aria-haspopup="dialog" aria-controls="native-dialog">
      <svg class="size-4 stroke-current stroke-2 fill-none" viewBox="0 0 24 24" aria-hidden="true"><use href="#terminal"/></svg>
      SSH-клиент
+    </button>
+    <button class="choice native-db bg-soft text-accent" aria-haspopup="dialog" aria-controls="native-dialog">
+     <svg class="size-4 stroke-current stroke-2 fill-none" viewBox="0 0 24 24" aria-hidden="true"><use href="#database-icon"/></svg>
+     Клиент БД
     </button>
    </div>
   </article>
@@ -95,6 +127,25 @@
       <p class="text-xs font-medium">Отпечаток ключа SSH-прокси «Маяка»</p>
       <code id="ssh-fingerprint" class="block text-sm break-all mt-1"></code>
      </div>
+    </div>
+    <div id="db-details" class="grid gap-3" hidden>
+     <dl class="rounded-2xl bg-soft text-accent p-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+      <dt>Сервер</dt><dd class="font-mono break-all" id="db-host"></dd>
+      <dt>Порт</dt><dd class="font-mono" id="db-port"></dd>
+      <dt>База</dt><dd class="font-mono break-all" id="db-name"></dd>
+      <dt>TLS</dt><dd class="font-mono break-all" id="db-tls"></dd>
+     </dl>
+     <details>
+      <summary class="text-sm font-semibold text-accent flex items-center gap-2">
+       <svg class="arrow size-4 stroke-current stroke-2 fill-none" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+       <span id="db-cli"></span>
+      </summary>
+      <div class="native-credential mt-2">
+       <code id="db-command" class="block text-xs break-all"></code>
+       <button id="copy-db" class="choice" aria-label="Скопировать команду подключения к базе">Копировать</button>
+      </div>
+      <p class="text-xs text-muted mt-2">Замените <code>./mayak-ca.pem</code> на путь к доверенному сертификату центра сертификации прокси. Введите пароль по запросу клиента.</p>
+     </details>
     </div>
     <div class="native-credential" id="native-login">
      <div class="min-w-0">
@@ -153,7 +204,151 @@
    <button class="choice ad-primary" id="paste-allow">Вставить</button>
   </div>
  </dialog>
+ <dialog id="db-notice" class="tile m-auto w-[min(94vw,480px)] text-ink p-6 backdrop:bg-black/50" aria-labelledby="db-notice-title">
+  <h2 id="db-notice-title" class="font-semibold text-lg">Сеанс базы данных записывается</h2>
+  <p id="db-notice-target" class="mt-1 text-sm font-medium text-accent break-words"></p>
+  <p id="db-notice-message" class="mt-4 text-sm"></p>
+  <p class="mt-2 text-sm text-muted">В зависимости от настроек возможна полная запись текста SQL, параметров запросов и возвращённых значений. Не указывайте пароли и другие секреты в запросах.</p>
+  <div class="mt-5 flex flex-wrap gap-2 justify-end">
+   <button id="db-notice-back" class="choice" autofocus>Отмена</button>
+   <button id="db-notice-continue" class="choice ad-primary">Продолжить</button>
+  </div>
+ </dialog>
+ <dialog id="sql-dialog" class="tile text-ink backdrop:bg-black/50 m-auto" aria-labelledby="sql-title">
+  <header class="flex items-center gap-3 p-3 sm:px-5">
+   <div class="icon shrink-0 max-sm:hidden"><svg class="size-6 fill-none stroke-current stroke-[1.7]" viewBox="0 0 24 24" aria-hidden="true"><use href="#database-icon"/></svg></div>
+   <div class="min-w-0 flex-1">
+    <h2 class="font-semibold truncate" id="sql-title"></h2>
+    <p id="sql-context" class="text-xs text-muted break-all"></p>
+   </div>
+   <span id="sql-record" class="flex items-center gap-1 text-xs font-medium text-muted before:rounded-full before:bg-red-500 before:size-2" role="status">Запись</span>
+   <button id="sql-close" class="choice bg-soft text-accent" autofocus>Закрыть</button>
+  </header>
+  <div id="sql-workspace">
+   <aside id="sql-explorer" class="sql-pane flex flex-col gap-3 p-3">
+    <div class="flex items-center justify-between gap-2">
+     <h3 class="font-semibold text-sm">Таблицы и представления</h3>
+     <span id="sql-count" class="text-xs text-accent font-medium tabular-nums"></span>
+    </div>
+    <input id="sql-find" class="ad-field" type="search" autocomplete="off" spellcheck="false" aria-label="Поиск по схеме или таблице" placeholder="Найти таблицу">
+    <div id="sql-tree" class="min-h-0 overflow-auto flex-1"></div>
+    <p class="text-xs text-muted">Нажмите на таблицу для вставки имени. В пустом редакторе появится пример запроса.</p>
+   </aside>
+   <div id="sql-main" class="min-w-0 min-h-0 grid gap-3">
+    <section class="sql-pane flex flex-col" aria-label="Редактор SQL">
+     <div class="sql-toolbar">
+      <button id="sql-toggle" class="choice" aria-controls="sql-explorer" aria-expanded="true">
+       <svg class="size-4 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><use href="#database-icon"/></svg>Таблицы
+      </button>
+      <button id="sql-run" class="choice ad-primary" title="Выполнить выделение или весь запрос (Ctrl+Enter или ⌘+Enter)" aria-keyshortcuts="Control+Enter Meta+Enter">
+       <svg viewBox="0 0 16 16" class="size-3 fill-current" aria-hidden="true"><path d="M2 1 15 8 2 15Z"/></svg>
+       <span id="sql-run-label">Выполнить</span>
+      </button>
+      <button id="sql-cancel" class="choice bg-soft text-accent" title="Отменить запрос и закрыть сеанс" hidden>Остановить</button>
+      <span class="text-xs text-muted ml-auto hidden md:inline" id="sql-shortcut">Ctrl / ⌘ + Enter</span>
+     </div>
+     <div class="sql-code">
+      <pre aria-hidden="true" id="sql-lines"></pre>
+      <div class="relative min-w-0">
+       <pre id="sql-highlight" aria-hidden="true"></pre>
+       <textarea id="sql-query" aria-label="Запрос SQL" placeholder="Введите SQL или выберите таблицу" wrap="off" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+      </div>
+     </div>
+     <div class="sql-toolbar">
+      <span id="sql-transaction" role="status" class="text-xs font-medium text-muted mr-auto"></span>
+      <button id="sql-begin" class="choice bg-soft text-accent" title="BEGIN">Начать транзакцию</button>
+      <button id="sql-rollback" class="choice" title="ROLLBACK" hidden>Откатить</button>
+      <button id="sql-commit" class="choice ad-primary" title="COMMIT" hidden>Подтвердить</button>
+     </div>
+    </section>
+    <section class="sql-pane flex flex-col" aria-label="Результат запроса">
+     <div class="sql-toolbar px-4">
+      <h3 class="font-semibold text-sm">Результат</h3>
+      <span id="sql-stat" class="text-xs text-muted tabular-nums"></span>
+      <div id="sql-pages" class="ml-auto flex gap-2 items-center" hidden>
+       <button id="sql-prev" class="choice bg-soft text-accent" aria-label="Предыдущая страница">←</button>
+       <span id="sql-page" class="text-xs tabular-nums"></span>
+       <button id="sql-next" class="choice bg-soft text-accent" aria-label="Следующая страница">→</button>
+      </div>
+     </div>
+     <p id="sql-status" class="text-sm break-words" role="status"></p>
+     <div id="sql-results" class="overflow-auto min-h-0" tabindex="0" role="region" aria-label="Строки результата"></div>
+    </section>
+   </div>
+  </div>
+ </dialog>
+ <dialog id="sql-confirm" class="tile m-auto w-[min(94vw,440px)] text-ink p-6 backdrop:bg-black/50" aria-labelledby="sql-confirm-title">
+  <h2 id="sql-confirm-title" class="text-lg font-semibold"></h2>
+  <p id="sql-confirm-text" class="text-sm text-muted mt-2"></p>
+  <div class="mt-5 flex flex-wrap gap-2 justify-end">
+   <button class="choice" id="sql-confirm-back" autofocus>Назад</button>
+   <button class="choice ad-primary" id="sql-confirm-apply"></button>
+  </div>
+ </dialog>
+ <dialog id="db-audit" class="tile text-ink backdrop:bg-black/50 m-auto" aria-labelledby="audit-title">
+  <header class="flex flex-wrap items-center gap-2 p-3 sm:px-5">
+   <div class="mr-auto">
+    <h2 id="audit-title" class="text-xl font-semibold">Аудит баз данных</h2>
+    <p id="audit-mode" class="text-xs text-muted"></p>
+   </div>
+   <button id="audit-refresh" class="choice text-accent">Обновить</button>
+   <button id="audit-close" class="choice bg-soft text-accent" autofocus>Закрыть</button>
+  </header>
+  <p id="audit-status" role="status" class="px-4 text-sm text-accent"></p>
+  <div id="audit-layout">
+   <aside class="sql-pane p-3 flex flex-col gap-3">
+    <div class="ad-roles" role="group" aria-label="Раздел аудита">
+     <button data-audit="sessions" aria-pressed="true">Сеансы</button>
+     <button data-audit="alerts" aria-pressed="false">Тревоги</button>
+     <button data-audit="rules" aria-pressed="false">Правила</button>
+    </div>
+    <input id="audit-search" type="search" class="ad-field" autocomplete="off" spellcheck="false" aria-label="Поиск в журнале" placeholder="Поиск по журналу">
+    <div id="audit-list" class="overflow-auto min-h-0 grid gap-2 content-start"></div>
+   </aside>
+   <section id="audit-inspector" class="sql-pane p-3 sm:p-4 overflow-auto">
+    <p id="audit-empty" class="text-muted text-sm p-5 text-center">Выберите сеанс или тревогу.</p>
+    <div id="audit-content" hidden>
+     <header class="flex flex-wrap gap-2 items-center mb-3">
+      <div class="min-w-0 flex-1">
+       <h3 id="audit-session" class="font-semibold break-words"></h3>
+       <p id="audit-meta" class="text-xs text-muted break-words mt-1"></p>
+      </div>
+      <button id="audit-stop" class="choice bg-soft text-accent" hidden>Завершить сеанс</button>
+     </header>
+     <canvas id="audit-canvas" width="1280" height="720" class="block w-full h-auto rounded-xl" role="img" aria-label="Воспроизведение по записанным событиям базы данных"></canvas>
+     <div class="flex gap-2 flex-wrap items-center my-2">
+      <button id="audit-play" class="choice ad-primary">Воспроизвести</button>
+      <input id="audit-seek" class="accent-accent flex-1 min-w-20" type="range" min="0" max="0" value="0" aria-label="Перейти к событию">
+      <span class="text-xs text-muted tabular-nums" id="audit-position"></span>
+      <select id="audit-speed" class="text-xs text-accent p-1" aria-label="Скорость воспроизведения"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select>
+      <button id="audit-export" class="choice bg-soft text-accent">Скачать WebM</button>
+     </div>
+     <p class="text-xs text-muted">Видео строится по событиям журнала. Длинные паузы сокращены. Экран внешнего клиента недоступен. Полные данные смотрите в деталях события.</p>
+     <p id="audit-video-status" role="status" class="text-sm text-accent mt-1"></p>
+     <section class="mt-4 border-t border-line pt-3">
+      <h3 class="font-semibold text-sm">Детали события</h3>
+      <div id="audit-detail" class="grid text-sm gap-2 mt-2 break-words"></div>
+     </section>
+    </div>
+   </section>
+   <aside class="sql-pane p-3 flex flex-col gap-3">
+    <h3 class="font-semibold text-sm">Хронология</h3>
+    <input id="audit-event-filter" type="search" class="ad-field" autocomplete="off" spellcheck="false" aria-label="Поиск по событиям сеанса" placeholder="SQL или событие">
+    <div id="audit-timeline" class="overflow-auto min-h-0 grid gap-1 content-start"></div>
+   </aside>
+  </div>
+ </dialog>
+ <dialog id="audit-confirm" class="tile m-auto w-[min(94vw,440px)] text-ink p-6 backdrop:bg-black/50" aria-labelledby="audit-confirm-title">
+  <h2 id="audit-confirm-title" class="text-lg font-semibold"></h2>
+  <p id="audit-confirm-text" class="text-sm text-muted mt-2"></p>
+  <div class="mt-5 flex flex-wrap gap-2 justify-end">
+   <button class="choice" id="audit-back" autofocus>Отмена</button>
+   <button class="choice ad-primary" id="audit-apply"></button>
+  </div>
+ </dialog>
 </main>
 <script defer id="terminal-runtime" src="/terminal.js"></script>
+<script defer src="/database.js"></script>
+<!--audit-->
 <script defer src="/portal.js"></script>
 </div></body></html>

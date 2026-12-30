@@ -27,7 +27,9 @@ import (
 // Only the deployment configuration may choose the executable, trust roots,
 // outbound destinations and local ports. Browsers supply no filesystem paths.
 type Publisher struct {
+	Audit        AuditConfig   `json:"audit,omitempty"`
 	Native       *NativeConfig `json:"native,omitempty"`
+	DB           *DBConfig     `json:"db,omitempty"`
 	SSH          *SSHConfig    `json:"ssh,omitempty"`
 	Binary       string        `json:"binary,omitempty"`
 	KeyFile      string        `json:"key_file"`
@@ -40,6 +42,8 @@ type destination struct {
 	Control  bool   `json:"control"`
 	CA       string `json:"ca,omitempty"`
 	HostKey  string `json:"host_key,omitempty"`
+	Database string `json:"database,omitempty"`
+	User     string `json:"user,omitempty"`
 }
 
 type Spec struct {
@@ -91,11 +95,15 @@ func address(s string, pattern bool) bool {
 
 func (p *Publisher) destination(s Spec) (destination, error) {
 	var none destination
-	if p == nil || !address(s.Target, false) || !clean(s.Name, 100) || s.Name == "" || !clean(s.User, 128) || !clean(s.Domain, 253) || strings.ContainsAny(s.User+s.Domain, "/") {
+	if p == nil || !isDB(s.Protocol) && s.Database != "" || !address(s.Target, false) || !clean(s.Name, 100) || s.Name == "" || !clean(s.User, 128) || !clean(s.Domain, 253) || strings.ContainsAny(s.User+s.Domain, "/") {
 		return none, errors.New("проверьте название, адрес, порт и учётную запись")
 	}
 	host, port, _ := net.SplitHostPort(s.Target)
 	switch s.Protocol {
+	case "postgres", "mysql":
+		if !dbNames(s.Protocol, s.Database, s.User) || s.Domain != "" || s.Auth != "" || s.Mouse != "" {
+			return none, errors.New("для СУБД выберите разрешённую базу и роль")
+		}
 	case "rdp":
 		if s.User == "" || s.Mouse != "" {
 			return none, errors.New("для RDP нужен пользователь и режим входа")
@@ -108,16 +116,19 @@ func (p *Publisher) destination(s Spec) (destination, error) {
 			return none, errors.New("проверьте режим мыши и параметры SPICE")
 		}
 	case "ssh":
-		if s.User == "" || !s.Control || s.Domain != "" || s.Mouse != "" || (s.Auth != "password" && s.Auth != "key") {
-			return none, errors.New("для SSH нужны пользователь, право управления и вход по паролю или ключу")
+		if s.User == "" || !s.Control || s.Domain != "" || s.Mouse != "" || (s.Auth != "password" && s.Auth != "key" && (s.Auth != "agent" || p.SSH == nil || p.SSH.MenuPort == 0)) {
+			return none, errors.New("для SSH нужны пользователь, право управления и вход по паролю, ключу или агенту через включённое меню SSH")
 		}
 	default:
-		return none, errors.New("выберите RDP, SPICE или SSH")
+		return none, errors.New("выберите RDP, SPICE, SSH, PostgreSQL или MySQL")
 	}
 	// First match wins, including its limit on control.
 	for _, d := range p.Destinations {
 		h, n, _ := net.SplitHostPort(d.Target)
-		matches := strings.EqualFold(host, h) || (s.Protocol != "ssh" && strings.HasPrefix(h, "*.") && strings.HasSuffix(strings.ToLower(host), strings.ToLower(h[1:])))
+		if isDB(s.Protocol) && (s.Database != d.Database || s.User != d.User || s.Target != d.Target) {
+			continue
+		}
+		matches := strings.EqualFold(host, h) || (!LocalProtocol(s.Protocol) && strings.HasPrefix(h, "*.") && strings.HasSuffix(strings.ToLower(host), strings.ToLower(h[1:])))
 		if d.Protocol == s.Protocol && port == n && matches {
 			if s.Control && !d.Control {
 				return none, errors.New("для этой цели разрешён только просмотр")
@@ -133,6 +144,12 @@ func clean(s string, limit int) bool {
 }
 
 func (s Spec) validateSecret(secret []byte) error {
+	if s.Protocol == "ssh" && s.Auth == "agent" {
+		if len(secret) != 0 {
+			return errors.New("при входе через агент секрет не сохраняется")
+		}
+		return nil
+	}
 	if s.Protocol == "ssh" && s.Auth == "key" {
 		if len(secret) > 64<<10 || bytes.IndexByte(secret, 0) >= 0 {
 			return errors.New("нужен текстовый закрытый ключ SSH размером до 64 КиБ")
@@ -180,9 +197,22 @@ func (m *Manager) restore(pubs map[string]publication) error {
 			return err
 		}
 	}
+	if p.DB != nil {
+		if err := p.DB.validate(used); err != nil {
+			return err
+		}
+	}
+	dbSeen := map[string]bool{}
 	needsViewer := false
 	for _, dst := range p.Destinations {
+		if !isDB(dst.Protocol) && (dst.Database != "" || dst.User != "") {
+			return errors.New("database и user в destinations применимы только к СУБД")
+		}
 		switch dst.Protocol {
+		case "postgres", "mysql":
+			if err := dst.validateDB(dbSeen); err != nil {
+				return err
+			}
 		case "ssh":
 			if !dst.Control || !address(dst.Target, false) || dst.CA != "" || !sshgate.ValidFingerprint(dst.HostKey) {
 				return errors.New("для SSH нужны точный адрес с портом, control и отпечаток ключа сервера SHA256 без CA")
@@ -193,7 +223,7 @@ func (m *Manager) restore(pubs map[string]publication) error {
 				return errors.New("проверьте адрес и CA разрешённой цели RDP или SPICE")
 			}
 		default:
-			return errors.New("выберите протокол RDP, SPICE или SSH")
+			return errors.New("выберите протокол RDP, SPICE, SSH, PostgreSQL или MySQL")
 		}
 	}
 	if needsViewer && len(p.Ports) == 0 {
@@ -224,8 +254,8 @@ func (m *Manager) restore(pubs map[string]publication) error {
 	}
 	for k, v := range pubs {
 		_, dup := m.state.Desktops[k]
-		validPort := v.Port == 0 // SSH never starts a viewer.
-		if v.Protocol != "ssh" {
+		validPort := v.Port == 0 // Terminals and databases run in the broker.
+		if !LocalProtocol(v.Protocol) {
 			validPort = used[v.Port] && slices.Contains(p.Ports, v.Port)
 		}
 		if _, err := p.destination(v.Spec); err != nil || dup || k != v.Key() || v.Instance == "" || !validPort {
@@ -257,7 +287,8 @@ func (m *Manager) CheckPort(port int) error {
 	}
 	if p := m.cat.Publisher; p != nil && (slices.Contains(p.Ports, port) ||
 		p.Native != nil && slices.Contains(p.Native.Ports, port) ||
-		p.SSH != nil && slices.Contains(p.SSH.Ports, port)) {
+		p.SSH != nil && (p.SSH.MenuPort == port || slices.Contains(p.SSH.Ports, port)) ||
+		p.DB != nil && slices.Contains(p.DB.Ports, port)) {
 		return errors.New("порт портала зарезервирован для подключения")
 	}
 	return nil
@@ -314,7 +345,7 @@ func (m *Manager) Edit(ctx context.Context, e Edit) error {
 	}
 	changed := !found || k != e.Original || old.Auth != e.Spec.Auth
 	v := publication{Spec: e.Spec, Port: old.Port, Sealed: old.Sealed, Instance: old.Instance}
-	if v.Protocol == "ssh" {
+	if LocalProtocol(v.Protocol) {
 		v.Port = 0
 	} else if v.Port == 0 {
 		v.Port = m.nextPort()
@@ -365,7 +396,7 @@ func (m *Manager) Inventory() Inventory {
 	if p := m.cat.Publisher; p != nil {
 		out.Free = len(p.Ports)
 		for _, d := range p.Destinations {
-			out.Destinations = append(out.Destinations, Spec{Scope: Scope{Protocol: d.Protocol, Target: d.Target}, Control: d.Control})
+			out.Destinations = append(out.Destinations, Spec{Scope: Scope{Protocol: d.Protocol, Target: d.Target, User: d.User, Database: d.Database}, Control: d.Control})
 		}
 	}
 	for k, v := range m.publications {
@@ -384,6 +415,8 @@ type Visitor struct {
 	ObjectID      string
 }
 type Card struct {
+	Agent     bool   `json:"agent,omitempty"`
+	Database  string `json:"database,omitempty"`
 	Native    bool   `json:"native,omitempty"`
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -409,8 +442,8 @@ func (m *Manager) visit(v Visitor, f func(string, Desktop, Grant)) {
 			return
 		}
 		for k, p := range m.publications {
-			if p.Protocol == "ssh" && p.Control && slices.Contains(u.Grants, p.Instance) {
-				f(k, p.desktop(), Grant{ID: u.ID, Operator: true})
+			if LocalProtocol(p.Protocol) && slices.Contains(u.Grants, p.Instance) {
+				f(k, p.desktop(), Grant{ID: u.ID, Operator: p.Control})
 			}
 		}
 		return
@@ -438,9 +471,13 @@ func (m *Manager) Cards(v Visitor) ([]Card, string) {
 		id = g.ID
 		p := m.cat.Publisher
 		published := p != nil && m.publications[k].Instance != ""
-		native := published && (d.Protocol == "rdp" && p.Native != nil || d.Protocol == "ssh" && p.SSH != nil)
-		available := d.Port != 0 || d.Protocol == "ssh" && published
-		cards = append(cards, Card{ID: cardID(k), Name: d.Name, Protocol: d.Protocol, Control: g.Operator, Available: available, Native: native})
+		agent := d.Protocol == "ssh" && m.publications[k].Auth == "agent"
+		if agent && !v.Local {
+			return
+		}
+		native := published && !agent && (d.Protocol == "rdp" && p.Native != nil || d.Protocol == "ssh" && p.SSH != nil && len(p.SSH.Ports) > 0 || isDB(d.Protocol) && p.DB != nil)
+		available := d.Port != 0 || LocalProtocol(d.Protocol) && published
+		cards = append(cards, Card{Agent: agent, ID: cardID(k), Database: d.Database, Name: d.Name, Protocol: d.Protocol, Control: g.Operator, Available: available, Native: native})
 	})
 	slices.SortFunc(cards, func(a, b Card) int { return strings.Compare(a.Name, b.Name) })
 	return cards, id

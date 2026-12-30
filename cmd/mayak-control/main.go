@@ -75,6 +75,9 @@ func main() {
 		sso.Directory = manager
 		broker := &ad.Broker{Directory: manager, TLS: ad.WebTLS{Cert: *cert, Key: *key, SPN: auth.SPN, Keytab: auth.Keytab}}
 		defer broker.Close()
+		if err := broker.StartSSHMenu(ctx); err != nil {
+			log.Fatal(err)
+		}
 		context.AfterFunc(ctx, func() { srv.Close() })
 		srv.Handler = web.WithDirectory(srv.Handler, broker)
 	}

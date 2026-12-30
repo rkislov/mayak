@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rkislov/mayak/internal/dbaudit"
 	"github.com/rkislov/mayak/internal/localuser"
 )
 
@@ -36,6 +37,7 @@ type Scope struct {
 	Target   string `json:"target"`
 	User     string `json:"user,omitempty"`
 	Domain   string `json:"domain,omitempty"`
+	Database string `json:"database,omitempty"`
 }
 
 type Desktop struct {
@@ -48,6 +50,9 @@ type Desktop struct {
 // Key binds stored rights to the actual desktop and target identity, not
 // a mutable display name or array index.
 func (s Scope) Key() string {
+	if isDB(s.Protocol) {
+		return s.Protocol + "://" + s.Target + "/" + s.Database + "/" + s.User
+	}
 	return s.Protocol + "://" + s.Target + "/" + s.Domain + "/" + s.User
 }
 
@@ -113,6 +118,7 @@ type Manager struct {
 	Local        *localuser.Store
 	cat          catalog
 	box          cipher.AEAD
+	audit        *dbaudit.Store
 	publications map[string]publication
 	// Serialize LDAP and persistence, never block serving current decisions
 	// behind a slow network call. All published maps are immutable.
@@ -151,10 +157,10 @@ func newManager(c catalog, realm string) (*Manager, error) {
 	}
 	if realm == "" {
 		if len(c.Connections) != 0 || len(c.Desktops) != 0 || c.Publisher == nil || c.Publisher.Native != nil {
-			return nil, errors.New("без домена AD доступны только управляемые подключения SSH")
+			return nil, errors.New("без домена AD доступны только управляемые подключения SSH, PostgreSQL и MySQL")
 		}
 		for _, dst := range c.Publisher.Destinations {
-			if dst.Protocol != "ssh" {
+			if !LocalProtocol(dst.Protocol) {
 				return nil, errors.New("для публикации RDP и SPICE нужен домен AD")
 			}
 		}
@@ -179,7 +185,7 @@ func newManager(c catalog, realm string) (*Manager, error) {
 		host, port, err := net.SplitHostPort(d.Target)
 		n, portErr := strconv.ParseUint(port, 10, 16)
 		_, dup := m.state.Desktops[d.Key()]
-		if err != nil || host == "" || portErr != nil || n == 0 || d.Port < 0 || d.Port > 65535 || strings.TrimSpace(d.Name) == "" || dup || strings.Contains(d.Target+d.Domain+d.User, "/") ||
+		if err != nil || host == "" || portErr != nil || n == 0 || d.Port < 0 || d.Port > 65535 || d.Database != "" || strings.TrimSpace(d.Name) == "" || dup || strings.Contains(d.Target+d.Domain+d.User, "/") ||
 			!(d.Protocol == "rdp" && d.User != "" || d.Protocol == "spice" && d.User == "" && d.Domain == "") {
 			return nil, errors.New("укажите уникальные рабочие столы RDP с пользователем или SPICE без пользователя")
 		}
@@ -209,6 +215,9 @@ func newManager(c catalog, realm string) (*Manager, error) {
 		return nil, err
 	}
 	m.state.Settings = saved.Settings
+	if err := m.openAudit(); err != nil {
+		return nil, err
+	}
 	return m, nil
 }
 

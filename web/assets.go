@@ -17,7 +17,7 @@ import (
 	"github.com/rkislov/mayak/internal/webauth"
 )
 
-//go:embed users.html users.js index.html account.html login.html mayak.css theme.js desktop.html desktop.js directory.html directory.js portal.html portal.js connections.html connections.js terminal.js xterm.min.js
+//go:embed users.html users.js index.html account.html login.html mayak.css theme.js desktop.html desktop.js directory.html directory.js portal.html portal.js connections.html connections.js terminal.js database.js db-audit.js ssh-menu.js xterm.min.js
 var assets embed.FS
 
 func valid(theme string) bool {
@@ -90,6 +90,23 @@ func Preview(dir, profile string) http.Handler {
 			head, _, _ := strings.Cut(html, "<!--overview-->")
 			html = strings.Replace(head, "Маяк · Обзор", "Маяк · "+title, 1) + string(fragment)
 			if file == "portal.html" {
+				if id.Local {
+					html = strings.Replace(html, "<!--ssh-menu-->", `<button hidden class="tile choice text-accent" id="ssh-menu-open" aria-haspopup="dialog" aria-controls="ssh-menu">Меню SSH</button>
+     <dialog class="tile m-auto w-[min(94vw,460px)] p-6 text-ink backdrop:bg-black/50" id="ssh-menu" aria-labelledby="menu-heading">
+      <h2 class="text-xl font-semibold" id="menu-heading">Вход по SSH</h2>
+      <p class="text-sm text-muted mt-3">В терминале проверьте отпечаток ключа «Маяка» и выберите сервер или базу по номеру.</p>
+      <code class="block break-all mt-3 bg-soft rounded-xl p-3" id="menu-command"></code>
+      <p class="text-xs break-all mt-2 text-muted" id="menu-key"></p>
+      <div id="agent-help" hidden>
+       <p class="text-sm mt-3">Для личного ключа загрузите в отдельный агент только нужный ключ. Используйте эту команду лишь для доверенного шлюза.</p>
+       <code class="block break-all mt-2 bg-soft rounded-xl p-3" id="agent-command"></code>
+      </div>
+      <form class="flex justify-end mt-4" method="dialog"><button class="choice ad-primary">Закрыть</button></form>
+     </dialog><script defer src="/ssh-menu.js"></script>`, 1)
+				}
+				if id.Admin {
+					html = strings.Replace(html, "<!--audit-->", `<script defer src="/db-audit.js"></script>`, 1)
+				}
 				// Only the portal needs xterm's per-session sizing and colour styles.
 				nonce := rand.Text()
 				const csp = "Content-Security-Policy"

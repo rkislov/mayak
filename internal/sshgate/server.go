@@ -40,6 +40,28 @@ func dimensions(cols, rows uint32, currentCols, currentRows int) (int, int, bool
 	return currentCols, currentRows, ValidSize(currentCols, currentRows)
 }
 
+// terminalSize accepts one initial PTY and subsequent RFC 4254 resizes.
+// Terminal modes, environment and the requested terminal type stay local.
+func terminalSize(req *ssh.Request, cols, rows int) (int, int, bool) {
+	switch req.Type {
+	case "pty-req":
+		var pty struct {
+			Term                      string
+			Cols, Rows, Width, Height uint32
+			Modes                     string
+		}
+		if cols == 0 && ssh.Unmarshal(req.Payload, &pty) == nil {
+			return dimensions(pty.Cols, pty.Rows, 80, 24)
+		}
+	case "window-change":
+		var size struct{ Cols, Rows, Width, Height uint32 }
+		if cols != 0 && ssh.Unmarshal(req.Payload, &size) == nil {
+			return dimensions(size.Cols, size.Rows, cols, rows)
+		}
+	}
+	return cols, rows, false
+}
+
 // Serve takes ownership of conn. Only a single authenticated PTY shell can
 // reach open, where the caller revalidates access and consumes the admission.
 func Serve(ctx context.Context, conn net.Conn, key ssh.Signer, username, code string,
@@ -93,23 +115,8 @@ func Serve(ctx context.Context, conn net.Conn, key ssh.Signer, username, code st
 			// terminal modes, exec, subsystems, X11 or agent forwarding.
 			accept := false
 			switch req.Type {
-			case "pty-req":
-				var pty struct {
-					Term                      string
-					Cols, Rows, Width, Height uint32
-					Modes                     string
-				}
-				if cols == 0 && ssh.Unmarshal(req.Payload, &pty) == nil {
-					if w, h, ok := dimensions(pty.Cols, pty.Rows, 80, 24); ok {
-						cols, rows, accept = w, h, true
-					}
-				}
-			case "window-change":
-				var size struct{ Cols, Rows, Width, Height uint32 }
-				if cols == 0 || ssh.Unmarshal(req.Payload, &size) != nil {
-					break
-				}
-				if w, h, ok := dimensions(size.Cols, size.Rows, cols, rows); ok {
+			case "pty-req", "window-change":
+				if w, h, ok := terminalSize(req, cols, rows); ok {
 					cols, rows = w, h
 					if shell != nil {
 						if err := shell.Resize(cols, rows); err != nil {

@@ -21,6 +21,11 @@
     if (!res.ok) throw new Error((await res.text()).trim() || 'Не удалось обновить список пользователей.');
     return res.json();
   }
+  function targetLabel(target) {
+    const protocol = target.protocol || 'ssh';
+    const access = isDatabase(protocol) ? ' · ' + databaseAccess(target.control) : '';
+    return protocolName(protocol) + ' · ' + target.name + access;
+  }
   function show(next) {
     data = next;
     el('add').disabled = false;
@@ -31,7 +36,7 @@
       row.querySelector('p').textContent = (user.admin ? 'Администратор' : 'Пользователь') +
         (user.disabled ? ' · Вход заблокирован' : ' · Вход разрешён');
       const targets = (data.targets || []).filter(t => user.grants?.includes(t.id));
-      row.querySelector('small').textContent = targets.length ? 'SSH · ' + targets.map(t => t.name).join(', ') : 'Нет доступа по SSH';
+      row.querySelector('small').textContent = targets.length ? targets.map(targetLabel).join(', ') : 'Нет доступных подключений';
       row.querySelector('.edit').onclick = () => editor(user);
       row.querySelector('.remove').onclick = () => { selected = user; ask(true); };
       el('list').append(row);
@@ -45,6 +50,7 @@
     el('username').value = user?.username || '';
     el('username').readOnly = !!user;
     el('username-hint').hidden = !!user;
+    el('public-key').value = user?.publicKey || '';
     password.required = !user;
     password.placeholder = user ? 'Оставьте пустым, чтобы сохранить прежний' : 'Обязательно';
     password.setCustomValidity('');
@@ -53,7 +59,7 @@
     el('self-warning').hidden = user?.id !== data.self;
     const grants = el('grants');
     grants.replaceChildren();
-    if (!data.targets?.length) grants.textContent = 'Сначала добавьте SSH в разделе «Подключения».';
+    if (!data.targets?.length) grants.textContent = 'Сначала добавьте терминал или базу данных в разделе «Подключения».';
     for (const target of data.targets || []) {
       const label = document.createElement('label');
       label.className = 'flex items-center gap-3 cursor-pointer rounded-xl p-3 text-sm bg-soft text-accent break-all';
@@ -62,7 +68,7 @@
       box.className = 'size-4 shrink-0 accent-accent';
       box.value = target.id;
       box.checked = !!user?.grants?.includes(target.id);
-      label.append(box,target.name);
+      label.append(box,targetLabel(target));
       grants.append(label);
     }
     dialog.showModal();
@@ -80,12 +86,17 @@
   }
   async function save(remove) {
     if (busy) return;
+    if (!remove && /PRIVATE KEY/.test(el('public-key').value)) {
+      el('public-key').value = '';
+      notice('Используйте только открытый ключ из файла .pub.', 'form-error');
+      return;
+    }
     busy = true;
     const edit = remove ? {id:selected.id,username:selected.username,remove} :
       {id:selected?.id || '', username:el('username').value, remove,
       admin:el('admin').checked, disabled:el('disabled').checked,
       grants:[...el('grants').querySelectorAll('input:checked')].map(box => box.value),
-      password:password.value};
+      publicKey:el('public-key').value.trim(),password:password.value};
     el('fields').disabled = true;
     for (const btn of document.querySelectorAll('#users dialog button')) btn.disabled = true;
     try {

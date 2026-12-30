@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/crypto/ssh"
 )
 
 const passwordCost = 12
@@ -22,13 +23,14 @@ var (
 )
 
 // ID changes on every edit so an existing session cannot inherit new grants.
-// Grants identify SSH publication versions, never hosts or target accounts.
+// Grants identify publication versions, never hosts or target accounts.
 type User struct {
-	ID       string   `json:"id"`
-	Username string   `json:"username"`
-	Admin    bool     `json:"admin"`
-	Disabled bool     `json:"disabled"`
-	Grants   []string `json:"grants"`
+	ID        string   `json:"id"`
+	Username  string   `json:"username"`
+	Admin     bool     `json:"admin"`
+	Disabled  bool     `json:"disabled"`
+	PublicKey string   `json:"publicKey,omitempty"`
+	Grants    []string `json:"grants"`
 }
 
 func (u User) clone() User {
@@ -42,14 +44,15 @@ type List struct {
 }
 
 type Edit struct {
-	Revision string   `json:"revision"`
-	ID       string   `json:"id"`
-	Username string   `json:"username"`
-	Password string   `json:"password"`
-	Admin    bool     `json:"admin"`
-	Disabled bool     `json:"disabled"`
-	Remove   bool     `json:"remove"`
-	Grants   []string `json:"grants"`
+	Revision  string   `json:"revision"`
+	ID        string   `json:"id"`
+	Username  string   `json:"username"`
+	Password  string   `json:"password"`
+	Admin     bool     `json:"admin"`
+	Disabled  bool     `json:"disabled"`
+	Remove    bool     `json:"remove"`
+	PublicKey string   `json:"publicKey,omitempty"`
+	Grants    []string `json:"grants"`
 }
 
 type Store struct {
@@ -139,6 +142,33 @@ func (s *Store) Verify(username, password string) (User, bool) {
 	return s.Current(id)
 }
 
+// Normalize just the public portion of a single OpenSSH key. Comments,
+// authorized_keys options, certificates and private keys are never stored.
+func publicKey(text string) (string, error) {
+	if text == "" {
+		return "", nil
+	}
+	key, _, opts, rest, err := ssh.ParseAuthorizedKey([]byte(text))
+	if err != nil || len(text) > 8192 || len(opts) != 0 || len(rest) != 0 || strings.ContainsAny(text, "\r\n") ||
+		!slices.Contains([]string{ssh.KeyAlgoED25519, ssh.KeyAlgoRSA, ssh.KeyAlgoECDSA256, ssh.KeyAlgoECDSA384, ssh.KeyAlgoECDSA521}, key.Type()) {
+		return "", errors.New("укажите один открытый ключ SSH в формате OpenSSH без параметров")
+	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))), nil
+}
+
+func (s *Store) VerifyKey(username string, key ssh.PublicKey) (User, bool) {
+	if key == nil {
+		return User{}, false
+	}
+	want := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
+	for _, a := range s.snapshot().Users {
+		if a.Username == username && !a.Disabled && a.PublicKey != "" && a.PublicKey == want {
+			return s.Current(a.ID)
+		}
+	}
+	return User{}, false
+}
+
 func (s *Store) List() List {
 	data := s.snapshot()
 	out := List{Revision: data.Revision, Users: make([]User, 0, len(data.Users))}
@@ -166,7 +196,11 @@ func (s *Store) Edit(e Edit) error {
 		}
 		next.Users = slices.Delete(next.Users, index, index+1)
 	} else {
-		a := account{User: User{
+		key, err := publicKey(strings.TrimSpace(e.PublicKey))
+		if err != nil {
+			return err
+		}
+		a := account{User: User{PublicKey: key,
 			ID: rand.Text(), Username: e.Username, Admin: e.Admin, Disabled: e.Disabled,
 			Grants: append([]string{}, e.Grants...),
 		}}

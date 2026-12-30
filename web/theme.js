@@ -27,6 +27,20 @@ for (const input of themes) {
   }
 }
 
+// Shared by the portal, connection editor and access settings.
+function isDatabase(protocol) {
+  return protocol === 'postgres' || protocol === 'mysql';
+}
+function protocolName(protocol) {
+  return protocol === 'postgres' ? 'PostgreSQL' : protocol === 'mysql' ? 'MySQL' : protocol.toUpperCase();
+}
+function protocolIcon(protocol) {
+  return isDatabase(protocol) ? '#database-icon' : protocol === 'ssh' ? '#terminal' : protocol === 'rdp' ? '#screen' : '#box';
+}
+function databaseAccess(control) {
+  return control ? 'Чтение и запись' : 'Только чтение';
+}
+
 function signedOut() {
   const panel = document.querySelector('#signed-out');
   if (!panel) return;
