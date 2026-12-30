@@ -36,6 +36,7 @@ type SSHSettingsEdit struct {
 }
 
 type SSHServerView struct {
+	Contour string `json:"contour,omitempty"`
 	SSHServerPolicy
 	Names  []string `json:"names"`
 	Active int      `json:"active"`
@@ -287,7 +288,7 @@ func (b *Broker) sshConfiguration() (SSHSettingsView, map[string]string) {
 		server.Target, server.Policy = d.Target, policy
 		server.Reviewers = append([]string{}, server.Reviewers...)
 		server.Groups = append([]string{}, server.Groups...)
-		v.Servers = append(v.Servers, SSHServerView{SSHServerPolicy: server, Names: list})
+		v.Servers = append(v.Servers, SSHServerView{SSHServerPolicy: server, Names: list, Contour: d.Contour})
 	}
 	slices.SortFunc(v.Servers, func(a, b SSHServerView) int { return strings.Compare(a.Target, b.Target) })
 	raw, _ := json.Marshal([]any{rev, userRev, m.state.Settings.Revision, v})

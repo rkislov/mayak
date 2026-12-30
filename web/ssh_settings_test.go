@@ -95,6 +95,7 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 		request(admin, "PUT", settingsPath, incomplete, 422, nil)
 	}
 	request(reader, "PUT", settingsPath, change, 403, nil)
+	request(reader, "POST", "/api/ssh-audit/simulate", struct{}{}, 403, nil)
 	request(admin, "PUT", settingsPath, change, 200, &view)
 	if !view.Servers[1].RequireCommandRule || len(view.Servers[1].CommandRules) != 1 || view.Servers[1].CommandRules[0].Subject != "local:admin" || view.Servers[0].RequireCommandRule || len(view.Servers[0].CommandRules) != 0 {
 		t.Fatal("command restrictions not scoped to the selected server")
@@ -119,7 +120,7 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	request(reader, "GET", history, nil, 404, nil)
 	request(reader, "POST", history+"/stop", struct{}{}, 403, nil)
 	request(reader, "POST", history+"/review", ad.SSHReviewAction{Action: "prepare"}, 404, nil)
-	for _, path := range []string{settingsPath, "/ssh-settings.js", "/api/users", "/api/connections", "/api/db-audit", "/db-audit.js"} {
+	for _, path := range []string{settingsPath, "/ssh-settings.js", "/ssh-simulation.js", "/api/users", "/api/connections", "/api/db-audit", "/db-audit.js"} {
 		request(reader, "GET", path, nil, 403, nil)
 	}
 	request(reader, "PUT", settingsPath, change, 403, nil)
@@ -225,6 +226,7 @@ func TestSSHDeploymentLimitsEditors(t *testing.T) {
 	request(admin, "PUT", "/api/ssh-notifications", struct{}{}, 403, nil)
 	request(admin, "GET", settingsPath, nil, 403, nil)
 	request(admin, "PUT", settingsPath, struct{}{}, 403, nil)
+	request(admin, "POST", "/api/ssh-audit/simulate", struct{}{}, 403, nil)
 	var summary ad.SSHAuditSummary
 	request(admin, "GET", "/api/ssh-audit", nil, 200, &summary)
 	if !summary.Full || summary.Manage || !summary.CanStop {

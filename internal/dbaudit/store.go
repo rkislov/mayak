@@ -52,6 +52,7 @@ type record struct {
 }
 
 type journal struct {
+	commands []int // indexes of authenticated SSH command decisions
 	sshScope string
 	info     os.FileInfo
 	records  []record
@@ -233,7 +234,7 @@ func (s *Store) recover(id string, j *journal) error {
 		if len(j.records) == 0 {
 			j.sshScope = openingScope(e)
 		}
-		j.records = append(j.records, r)
+		j.index(r, e)
 		j.last = summary(e)
 		j.last.SSHScope = j.sshScope
 		if e.Alert {
@@ -303,7 +304,7 @@ func (s *Store) SSHScope(session string) string {
 }
 
 func summary(e Event) Event {
-	e.Data, e.SQL, e.Message = nil, "", ""
+	e.SSHFacts, e.Data, e.SQL, e.Message = nil, nil, "", ""
 	return e
 }
 
@@ -325,7 +326,7 @@ func (s *Store) Append(e Event) error {
 	if (s.domain == sshDomain) != (e.Protocol == "ssh") {
 		return errInvalid
 	}
-	if !sessionID.MatchString(e.Session) || len(e.Data) > maxData || len(e.SSHScope) > 64 ||
+	if !sessionID.MatchString(e.Session) || len(e.Data)+len(e.SSHFacts) > maxData || len(e.SSHScope) > 64 ||
 		len(e.User)+len(e.Client)+len(e.Source)+len(e.Policy)+len(e.Connection)+len(e.Protocol)+len(e.Database)+len(e.Role)+len(e.Rule)+len(e.Kind)+len(e.Status) > 4096 ||
 		len(e.SQL)+len(e.Message) > 512<<10 {
 		return errInvalid
@@ -410,7 +411,7 @@ func (s *Store) Append(e Event) error {
 		}
 		return s.corrupt(e.Session, j)
 	}
-	j.records = append(j.records, r)
+	j.index(r, e)
 	j.last = summary(e)
 	j.last.SSHScope = j.sshScope
 	s.count++
@@ -586,6 +587,7 @@ func (s *Store) ReadPage(session string, after int64) ([]Event, bool, error) {
 		if err != nil || r != j.records[i] {
 			return nil, false, s.corrupt(session, j)
 		}
+		e.SSHFacts = nil
 		out = append(out, e)
 	}
 	return out, int(after)+len(out) < len(j.records), nil

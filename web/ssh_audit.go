@@ -1,10 +1,12 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/rkislov/mayak/internal/ad"
 	"github.com/rkislov/mayak/internal/dbaudit"
@@ -13,20 +15,18 @@ import (
 
 // A missing false-valued switch must not silently restore baseline rights.
 // Older editors must reload instead of dropping per-subject restrictions.
-func decodeSSHSettings(w http.ResponseWriter, r *http.Request) (ad.SSHSettingsEdit, bool) {
-	var body struct {
-		Revision string `json:"revision"`
-		Enabled  *bool  `json:"enabled"`
-		Servers  []struct {
-			ad.SSHServerPolicy
-			Required *bool `json:"requireCommandRule"`
-			Observer *bool `json:"requireObserver"`
-			Chat     *bool `json:"chatApproval"`
-		} `json:"servers"`
-	}
-	if !decode(w, r, &body) {
-		return ad.SSHSettingsEdit{}, false
-	}
+type sshEditBody struct {
+	Revision string `json:"revision"`
+	Enabled  *bool  `json:"enabled"`
+	Servers  []struct {
+		ad.SSHServerPolicy
+		Required *bool `json:"requireCommandRule"`
+		Observer *bool `json:"requireObserver"`
+		Chat     *bool `json:"chatApproval"`
+	} `json:"servers"`
+}
+
+func (body sshEditBody) settings(w http.ResponseWriter) (ad.SSHSettingsEdit, bool) {
 	edit := ad.SSHSettingsEdit{Revision: body.Revision, Enabled: body.Enabled}
 	if body.Servers != nil {
 		edit.Servers = make([]ad.SSHServerPolicy, len(body.Servers))
@@ -153,6 +153,50 @@ func sshAuditRoutes(mux *http.ServeMux, b *ad.Broker) {
 			failure(w, err)
 		}
 	})
+	auditRoute(mux, "POST /api/ssh-audit/simulate", func(w http.ResponseWriter, r *http.Request, admin string) {
+		if !b.Directory.CanManageSSH(admin) {
+			w.WriteHeader(403)
+			return
+		}
+		var body struct {
+			Draft     sshEditBody     `json:"draft"`
+			Selection ad.SSHSelection `json:"selection"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		edit, ok := body.Draft.settings(w)
+		if !ok {
+			return
+		}
+		id, _ := webauth.Current(r)
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		go func() {
+			select {
+			case <-id.Done():
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		report, err := b.SimulateSSH(ctx, id.Visitor, edit, body.Selection)
+		switch {
+		case ctx.Err() != nil:
+			w.WriteHeader(http.StatusRequestTimeout)
+		case err == nil:
+			json.NewEncoder(w).Encode(report)
+		case errors.Is(err, ad.ErrBusy):
+			w.WriteHeader(http.StatusTooManyRequests)
+		case errors.Is(err, ad.ErrConflict):
+			w.WriteHeader(http.StatusConflict)
+		case errors.Is(err, ad.ErrHidden):
+			w.WriteHeader(http.StatusForbidden)
+		case errors.Is(err, ad.ErrSSHAudit):
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		}
+	})
 	settings := func(w http.ResponseWriter, r *http.Request, admin string) {
 		if !b.Directory.CanManageSSH(admin) {
 			w.WriteHeader(http.StatusForbidden)
@@ -161,7 +205,11 @@ func sshAuditRoutes(mux *http.ServeMux, b *ad.Broker) {
 		var view ad.SSHSettingsView
 		var err error
 		if r.Method == http.MethodPut {
-			edit, ok := decodeSSHSettings(w, r)
+			var body sshEditBody
+			if !decode(w, r, &body) {
+				return
+			}
+			edit, ok := body.settings(w)
 			if !ok {
 				return
 			}

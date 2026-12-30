@@ -402,6 +402,7 @@
    <button id="ssh-alerts-audit" class="choice bg-soft text-accent" aria-haspopup="dialog" aria-controls="ssh-alerts" title="Уведомления SSH" aria-label="Уведомления SSH" hidden>
     <svg viewBox="0 0 24 24" class="size-5 fill-none stroke-current stroke-2" aria-hidden="true"><use href="#ssh-notice-bell"/></svg><span class="ssh-alerts-badge"></span>
    </button>
+   <button id="ssh-sim-return" class="choice ad-primary" hidden>К отчёту</button>
    <button id="ssh-settings-open" class="choice bg-soft text-accent" aria-haspopup="dialog" aria-controls="ssh-settings" hidden>
     <svg viewBox="0 0 24 24" class="size-4 fill-none stroke-current stroke-2" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
     Настройки
@@ -738,8 +739,62 @@
   <footer class="flex flex-wrap items-center gap-2 p-3 sm:px-5">
    <p id="ssh-settings-status" class="text-sm text-muted flex-1 min-w-0 break-words" role="status"></p>
    <button id="ssh-settings-reload" class="choice text-accent">Обновить</button>
+   <button id="ssh-settings-simulate" class="choice bg-soft text-accent" disabled aria-haspopup="dialog" aria-controls="ssh-sim">Проверить на истории</button>
    <button id="ssh-settings-save" class="choice ad-primary" disabled>Сохранить</button>
   </footer>
+ </dialog>
+ <dialog id="ssh-sim" class="tile text-ink backdrop:bg-black/50 m-auto" aria-labelledby="ssh-sim-title">
+  <header class="flex items-center gap-3 p-4 sm:px-6">
+   <div class="mr-auto">
+    <h2 class="text-xl font-semibold tracking-tight" id="ssh-sim-title">Проверка политики SSH</h2>
+    <p class="text-xs text-muted mt-1">Команды не выполняются. Доступ и настройки не изменятся.</p>
+   </div>
+   <button id="ssh-sim-back" class="choice bg-soft text-accent" autofocus>К настройкам</button>
+  </header>
+  <div id="ssh-sim-layout">
+   <form id="ssh-sim-form" class="tile p-4 min-w-0 flex flex-col gap-3">
+    <fieldset id="ssh-sim-fields" class="flex flex-col gap-3 min-w-0 min-h-0 flex-1">
+     <div class="flex items-center justify-between gap-2">
+      <h3 class="font-semibold">Период</h3>
+      <button type="button" class="text-accent text-xs font-semibold cursor-pointer" id="ssh-sim-month">Последние 30 дней</button>
+     </div>
+     <label class="text-xs text-muted">С даты<input id="ssh-sim-from" class="ad-field mt-1" type="date" required></label>
+     <label class="text-xs text-muted">По дату включительно<input id="ssh-sim-to" class="ad-field mt-1" type="date" required></label>
+     <label class="text-xs text-muted">Контур<select id="ssh-sim-contour" class="ad-field mt-1"></select></label>
+     <div class="flex items-center justify-between gap-2">
+      <h3 class="font-semibold">Серверы <span id="ssh-sim-count" class="text-muted text-sm font-normal"></span></h3>
+      <button type="button" id="ssh-sim-all" class="text-accent text-xs font-semibold cursor-pointer">Выбрать все</button>
+     </div>
+     <div id="ssh-sim-servers" class="overflow-auto grid gap-1 content-start min-h-16"></div>
+    </fieldset>
+    <button id="ssh-sim-run" class="choice ad-primary">Сравнить правила</button>
+   </form>
+   <section id="ssh-sim-panel" class="min-w-0 min-h-0 overflow-auto" aria-label="Результаты моделирования">
+    <p id="ssh-sim-status" class="tile p-4 text-sm mb-3 empty:hidden" role="status"></p>
+    <div id="ssh-sim-intro" class="tile p-6 sm:p-8">
+     <span class="text-xs text-accent font-semibold">Действующие правила → Черновик</span>
+     <h3 class="text-lg font-semibold mt-2">Как изменится доступ к командам?</h3>
+     <p class="text-sm text-muted mt-2 max-w-xl">Выберите серверы и нажмите «Сравнить правила». Обе версии проверим на одних и тех же командах из журнала. Результат покажет новые запреты, разрешения и требования к согласованию.</p>
+     <p class="text-sm text-muted mt-3 max-w-xl">Для точной оценки нужен строгий режим. Скрытые параметры и догадки по выводу терминала попадут в «Недостаточно данных».</p>
+    </div>
+    <div id="ssh-sim-report" class="grid gap-3" hidden>
+     <div class="tile p-4">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+       <h3 class="font-semibold" id="ssh-sim-total"></h3>
+       <span class="text-sm text-accent font-medium" id="ssh-sim-coverage"></span>
+      </div>
+      <progress id="ssh-sim-progress" class="w-full h-2 rounded-full overflow-hidden my-3" aria-label="Покрытие"></progress>
+      <p class="text-sm text-muted" id="ssh-sim-impact"></p>
+      <div id="ssh-sim-added" class="flex flex-wrap gap-2 empty:hidden mt-3"></div>
+      <p id="ssh-sim-missing" class="text-xs text-muted empty:hidden mt-3"></p>
+      <details class="mt-3 text-xs text-muted"><summary class="text-accent font-medium">Параметры и версии</summary><p class="break-all mt-2 whitespace-pre-wrap" id="ssh-sim-versions"></p></details>
+     </div>
+     <div id="ssh-sim-filters" role="group" aria-label="Показать примеры по результату"></div>
+     <p id="ssh-sim-hint" class="text-xs text-muted px-1"></p>
+     <div id="ssh-sim-examples" class="grid gap-3 min-w-0"></div>
+    </div>
+   </section>
+  </div>
  </dialog>
  <dialog id="ssh-settings-catalog" class="tile text-ink backdrop:bg-black/50 m-auto" aria-labelledby="ssh-settings-catalog-title">
   <header class="flex gap-3 items-center p-4 sm:px-6">

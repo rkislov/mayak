@@ -297,12 +297,19 @@ func (s *sshSession) sshEvent(m *Manager, a sshgate.Event) error {
 			return err
 		}
 	}
-	if a.Kind == "command" {
-		if err := s.checkSSHCommand(m); err != nil {
-			return err
+	e := dbaudit.Event{Kind: a.Kind, Rule: a.Rule, Status: a.Status}
+	if a.Kind == "command" || a.Kind == "denied" {
+		m.mu.RLock()
+		_, valid := s.currentLocked(m)
+		if valid && a.Status != "guessed" {
+			e.SSHFacts = m.sshFactsLocked(s.visitor)
+		}
+		m.mu.RUnlock()
+		if a.Kind == "command" && (!valid || s.ctx.Err() != nil) {
+			s.cancel()
+			return ErrHidden
 		}
 	}
-	e := dbaudit.Event{Kind: a.Kind, Rule: a.Rule, Status: a.Status}
 	if e.Status == "" {
 		e.Status = "ok"
 	}

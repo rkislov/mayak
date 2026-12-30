@@ -123,7 +123,7 @@ func (s *Shell) record(e Event, input []byte) error {
 				if name == "" {
 					return nil
 				}
-				return s.audit(Event{Kind: "command", Status: "guessed", Command: command, Rule: s.alert(name)})
+				return s.audit(Event{Kind: "command", Status: "guessed", Command: command, Rule: s.policy.alert(name)})
 			})
 		}
 	}
@@ -134,8 +134,8 @@ func (s *Shell) record(e Event, input []byte) error {
 	return err
 }
 
-func (s *Shell) alert(name string) string {
-	if slices.Contains(s.policy.Alert, name) {
+func (p Policy) alert(name string) string {
+	if slices.Contains(p.Alert, name) {
 		return name
 	}
 	return ""

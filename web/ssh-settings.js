@@ -11,6 +11,11 @@
   const rebound = (server,rule) => !rule.obsolete && rule.kind === 'local' && server.obsolete.has(rule.subject);
   const reboundAny = server => server.mode === 'controlled' && server.commandRules.some(rule => rebound(server,rule));
   let state;
+  const simulation = setupSSHSimulation({
+    current:() => state, payload, node,
+    suspend() { state.suspended = true; root.close(); },
+    stale() { state.stale = true; update(); }
+  });
 
   function node(tag,text,classes = '') {
     const n = document.createElement(tag);
@@ -96,6 +101,8 @@
     const data = payload(s);
     s.dirty = !same(data,s.original) || s.servers.some(reboundAny);
     const error = validate(s,data);
+    el('simulate').disabled = s.busy || !!error || s.stale || !s.servers.length;
+    simulation.changed(data);
     el('save').disabled = s.busy || !s.dirty || !!error || s.stale;
     el('enabled').disabled = s.required;
     put('requirement',s.required ? 'Запись обязательна по настройкам шлюза.' : data.enabled ?
@@ -623,12 +630,13 @@
   }
 
   function populate(s,data) {
+    simulation.clear();
     const previous = s.servers?.[s.index]?.target;
     s.revision = data.revision;
     s.required = !!data.required;
     s.stale = false;
     s.servers = (data.servers || []).map(server => ({
-      target:server.target,names:server.names || [],active:server.active || 0,
+      target:server.target,contour:server.contour || '',names:server.names || [],active:server.active || 0,
       mode:server.mode,allow:new Set(server.allow || []),
       requireObserver:!!server.requireObserver,chatApproval:!!server.chatApproval,approval:new Set(server.approval || []),
       catalog:new Map((server.catalog || []).map(e => [e.name,e.variants])),
@@ -670,6 +678,8 @@
   }
 
   function clear() {
+    simulation.clear();
+    el('simulate').disabled = true;
     state?.controller.abort();
     closeRules();
     closeCatalog();
@@ -692,6 +702,7 @@
     s.busy = on;
     el('layout').disabled = el('reload').disabled = on;
     el('close').disabled = on && !!s.original;
+    el('simulate').disabled = on || state !== s || s.stale || !s.servers?.length || !!validate(s,payload(s));
     el('save').disabled = on || state !== s || s.stale || !s.dirty || !!validate(s,payload(s));
   }
 
@@ -858,9 +869,13 @@
   open.onclick = () => {
     if (open.hidden || root.open) return;
     root.showModal();
-    reload();
+    if (state?.suspended) {
+      state.suspended = false;
+      simulation.show();
+    } else reload();
   };
-  open.addEventListener('accesslost',() => { if (root.open) close(); });
+  open.addEventListener('accesslost',() => { if (state || root.open) close(); });
+  el('simulate').onclick = () => simulation.show();
   el('enabled').onchange = update;
   el('observer').onchange = () => {
     commandServer().requireObserver = el('observer').checked;

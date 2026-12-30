@@ -265,6 +265,33 @@
  #ssh-routes-tabs [data-active=true] small::before{@apply bg-accent}
  #ssh-routes-status[data-error=true]{@apply pl-2;border-inline-start:3px solid #e57a39}
 }
+@source "./ssh-simulation.js";
+@layer components{
+ #ssh-sim{@apply w-[min(96vw,1150px)] h-[min(94dvh,810px)] max-h-none max-w-none overflow-hidden}
+ #ssh-sim[open]{@apply flex flex-col}
+ #ssh-sim .tile{@apply rounded-2xl}
+ #ssh-sim .choice{@apply text-sm py-2.5 px-4 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed}
+ #ssh-sim .ad-field{@apply py-2}
+ #ssh-sim-layout{@apply grid gap-3 p-3 flex-1 min-h-0;grid-template-columns: minmax(240px,25%) minmax(0,1fr);background:var(--bg)}
+ #ssh-sim-panel{scrollbar-gutter:stable}
+ #ssh-sim-servers label{@apply flex gap-2 rounded-xl items-center p-2 text-sm cursor-pointer break-all hover:bg-soft}
+ #ssh-sim-servers label:has(:checked){@apply bg-soft text-accent}
+ #ssh-sim-progress{appearance:none;accent-color:var(--accent);background:var(--line)}
+ #ssh-sim-progress::-webkit-progress-bar{background:var(--line)}
+ #ssh-sim-progress::-webkit-progress-value{background:var(--accent)}
+ #ssh-sim-progress::-moz-progress-bar{background:var(--accent)}
+ #ssh-sim-progress{transition:none}
+ #ssh-sim-filters{@apply grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2}
+ #ssh-sim-filters button{@apply border-2 border-transparent cursor-pointer p-3 text-xs text-left hover:border-line}
+ #ssh-sim-filters [aria-pressed=true]{@apply border-accent text-accent}
+ #ssh-sim-status[data-error=true]{@apply bg-orange-100 text-orange-900}
+ @media(max-width:800px),(max-height:630px){
+  #ssh-sim{@apply w-screen h-dvh rounded-none overflow-auto}
+  #ssh-sim-layout{@apply flex flex-col flex-none}
+  #ssh-sim-panel{overflow:visible}
+  #ssh-sim-servers{max-height:12rem}
+ }
+}
 @source "./ssh-settings.js";
 @layer components{
  #ssh-settings{@apply w-[min(96vw,1240px)] h-[min(94dvh,875px)] max-w-none max-h-none overflow-hidden}

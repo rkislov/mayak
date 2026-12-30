@@ -125,6 +125,8 @@ type Manager struct {
 	audit         *dbaudit.Store
 	sshAudit      *dbaudit.Store
 	sshSettings   atomic.Pointer[sshSettings]
+	sshFactKey    []byte
+	simulation    sync.Mutex
 	reviewFactors sshFactors
 	delivery      *sshDelivery
 	publications  map[string]publication

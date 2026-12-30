@@ -40,5 +40,6 @@ type Event struct {
 	Affected   int64           `json:"affected"`
 	Tx         bool            `json:"tx"`
 	Alert      bool            `json:"alert"`
+	SSHFacts   json.RawMessage `json:"ssh_facts,omitempty"` // Private input snapshot. Never returned via playback or CEF.
 	Data       json.RawMessage `json:"data,omitempty"`
 }

@@ -42,6 +42,7 @@ type Publisher struct {
 	Destinations     []destination     `json:"destinations"`
 }
 type destination struct {
+	Contour   string          `json:"contour,omitempty"`
 	SSHPolicy *sshgate.Policy `json:"ssh_policy,omitempty"`
 	Protocol  string          `json:"protocol"`
 	Target    string          `json:"target"`
@@ -215,6 +216,9 @@ func (m *Manager) restore(pubs map[string]publication) error {
 	dbSeen := map[string]bool{}
 	needsViewer := false
 	for _, dst := range p.Destinations {
+		if len(dst.Contour) > 128 || strings.TrimSpace(dst.Contour) != dst.Contour || strings.IndexFunc(dst.Contour, unicode.IsControl) >= 0 {
+			return errors.New("проверьте название контура в destinations")
+		}
 		if !isDB(dst.Protocol) && (dst.Database != "" || dst.User != "") {
 			return errors.New("database и user в destinations применимы только к СУБД")
 		}
@@ -253,6 +257,7 @@ func (m *Manager) restore(pubs map[string]publication) error {
 	if err != nil || len(key) != 32 {
 		return errors.New("не удалось прочитать ключ подключений")
 	}
+	m.sshFactKey = sshFactDigest(key, "mayak:ssh-facts:v1")
 	block, err := aes.NewCipher(key)
 	clear(key)
 	if err != nil {

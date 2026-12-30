@@ -128,23 +128,33 @@ func (s *SSHServerPolicy) prepareCommandRules(cfg *sshSettings, ids map[string]s
 func (m *Manager) sshEffectiveAccessLocked(d destination, v Visitor) (bool, sshgate.Policy) {
 	cfg := m.sshSettings.Load()
 	record, server := m.sshServer(d, cfg)
-	p := server.Policy
-	if p.Mode != "controlled" || len(server.CommandRules) == 0 {
-		return record, p
+	if server.Mode != "controlled" || len(server.CommandRules) == 0 {
+		return record, server.Policy
 	}
-	blocked := func() (bool, sshgate.Policy) {
+	var groups map[string]bool
+	if !v.Local {
+		groups = m.sshGroupsLocked(v)
+	}
+	return record, effectiveCommands(server, cfg.LocalIDs, v, groups)
+}
+
+// Historical callers pass the same pseudonyms on both sides of each lookup.
+func effectiveCommands(server SSHServerPolicy, ids map[string]string, v Visitor, groups map[string]bool) sshgate.Policy {
+	p := server.Policy
+	if len(server.CommandRules) == 0 {
+		return p
+	}
+	blocked := func() sshgate.Policy {
 		// Keep the executor in strict mode with a valid, nonempty Allow.
 		// Every matching operation is denied before dispatch.
 		p.Deny = slices.Clone(p.Allow)
-		return record, p
+		return p
 	}
-	var groups map[string]bool
 	if v.Local {
 		if v.ObjectID == "" || !strings.HasPrefix(v.Principal, "local:") {
 			return blocked()
 		}
 	} else {
-		groups = m.sshGroupsLocked(v)
 		if groups == nil {
 			return blocked()
 		}
@@ -157,7 +167,7 @@ func (m *Manager) sshEffectiveAccessLocked(d destination, v Visitor) (bool, sshg
 			if !v.Local || v.Principal != r.Subject {
 				continue
 			}
-			if cfg.LocalIDs[r.Subject] != v.ObjectID {
+			if ids[r.Subject] != v.ObjectID {
 				return blocked()
 			}
 		} else if !groups[r.Subject] {
@@ -173,7 +183,7 @@ func (m *Manager) sshEffectiveAccessLocked(d destination, v Visitor) (bool, sshg
 		if server.RequireCommandRule {
 			return blocked()
 		}
-		return record, p
+		return p
 	}
 	if len(allowed) > 0 {
 		p.Allow = slices.DeleteFunc(slices.Clone(p.Allow), func(name string) bool { return !allowed[name] })
@@ -184,7 +194,7 @@ func (m *Manager) sshEffectiveAccessLocked(d destination, v Visitor) (bool, sshg
 	}
 	slices.Sort(denied)
 	p.Deny = slices.Compact(denied)
-	return record, p
+	return p
 }
 
 // Administrative history is encrypted with the SSH journal. The CEF

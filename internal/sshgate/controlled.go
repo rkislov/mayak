@@ -189,22 +189,30 @@ func (p Policy) decide(line string, invalid bool) Event {
 	return denied
 }
 
+// CheckCommand is the side-effect-free decision used by both the strict
+// terminal and historical evaluation. Approval is an obligation, never a grant.
+func (p Policy) CheckCommand(line string, invalid bool) (Event, bool) {
+	e := p.decide(line, invalid)
+	if e.Kind != "command" {
+		return e, false
+	}
+	name, _, _ := strings.Cut(e.Command, " ")
+	e.Rule = p.alert(name)
+	return e, slices.Contains(p.Approval, name)
+}
+
 func (c *controller) process(s *Shell, out io.Writer, line string, invalid bool) error {
-	e := s.policy.decide(line, invalid)
-	if e.Kind == "command" {
-		name, _, _ := strings.Cut(e.Command, " ")
-		e.Rule = s.alert(name)
-		if slices.Contains(s.policy.Approval, name) {
-			if _, err := io.WriteString(out, "Ожидание согласования · "+e.Command+"\r\n"); err != nil {
-				return err
-			}
-			allowed, err := s.approve(e.Command, s.closed)
-			if err != nil {
-				return err
-			}
-			if !allowed {
-				e.Kind, e.Status, e.Rule = "denied", "denied", "approval-denied"
-			}
+	e, approval := s.policy.CheckCommand(line, invalid)
+	if approval {
+		if _, err := io.WriteString(out, "Ожидание согласования · "+e.Command+"\r\n"); err != nil {
+			return err
+		}
+		allowed, err := s.approve(e.Command, s.closed)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			e.Kind, e.Status, e.Rule = "denied", "denied", "approval-denied"
 		}
 	}
 	if err := s.record(e, nil); err != nil {

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -20,12 +21,19 @@ import (
 	"github.com/rkislov/mayak/internal/ad"
 	"github.com/rkislov/mayak/internal/dbaudit"
 	"github.com/rkislov/mayak/internal/localuser"
+	"github.com/rkislov/mayak/internal/sshgate/operation"
 	"golang.org/x/crypto/ssh"
 )
 
 // A single pinned, password-protected test PTY. It echoes bytes without
 // executing anything on the test host.
 func sshEcho(t *testing.T, password string) (string, string, <-chan struct{}) {
+	return sshTestServer(t, password, nil)
+}
+
+// With an operation sink, accept only the gateway's fixed executor request.
+// The responder returns fixture bytes and never starts a local process.
+func sshTestServer(t *testing.T, password string, commands chan<- string) (string, string, <-chan struct{}) {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -72,6 +80,23 @@ func sshEcho(t *testing.T, password string) (string, string, <-chan struct{}) {
 		}
 		defer ch.Close()
 		for req := range requests {
+			if commands != nil {
+				var exec struct{ Command string }
+				if req.Type != "exec" || ssh.Unmarshal(req.Payload, &exec) != nil || exec.Command != operation.Executor {
+					req.Reply(false, nil)
+					continue
+				}
+				req.Reply(true, nil)
+				io.WriteString(ch, operation.Greeting)
+				scanner := bufio.NewScanner(ch)
+				for scanner.Scan() {
+					commands <- scanner.Text()
+					if operation.WriteResult(ch, 0, []byte("fixture result\n")) != nil {
+						return
+					}
+				}
+				return
+			}
 			switch req.Type {
 			case "pty-req":
 				req.Reply(true, nil)

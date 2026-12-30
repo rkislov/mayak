@@ -116,6 +116,10 @@ func (b *Broker) reconcileSSHPoliciesLocked() {
 func (s *sshSession) current(m *Manager) (publication, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	return s.currentLocked(m)
+}
+
+func (s *sshSession) currentLocked(m *Manager) (publication, bool) {
 	p := s.publicationLocked(m)
 	return p, p.Instance != "" && s.instance == p.Instance && s.version != "" &&
 		s.version == m.sshBindingLocked(s.destination, s.visitor).version

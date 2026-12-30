@@ -14,7 +14,8 @@
   const dates = new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'medium'});
   const stamp = e => dates.format(new Date(e.at));
   const join = parts => parts.filter(Boolean).join(' · ');
-  const action = e => join([labels[e.kind] || e.kind,states[e.status],e.rule]);
+  const action = e => e.kind==='policy' && e.rule==='simulation' ? 'Проверка политики на истории' :
+    join([labels[e.kind] || e.kind,states[e.status],e.rule]);
   const target = e => [e.role,e.database].filter(Boolean).join('@');
   const warning = e => e.alert || e.kind === 'denied';
   const marker = e => e.kind !== 'input' && e.kind !== 'output';
@@ -163,6 +164,7 @@
       // A partial revocation leaves full=true. Purge old pages, active
       // terminal output and in-flight reads when the authorized set changes.
       if (summary && summary.access !== data.access) {
+        settings.dispatchEvent(new Event('accesslost'));
         summary.controller.abort();
         summary = null;
         clear();
@@ -229,12 +231,12 @@
     for (const id of ['screen','timeline','detail','info','status','session','meta','position','size','state']) el(id).replaceChildren();
     put('prompt','Выберите сеанс или тревогу.');
   }
-  function select(e) {
+  function select(e,history = false) {
     if (selection?.token && selection.id === e.session) return;
     clear();
-    const s = selection = {id:e.session,meta:e,controller:new AbortController(),full:!!summary.content[e.session],
+    const s = selection = {id:e.session,meta:e,controller:new AbortController(),full:history || !!summary.content[e.session],history,
       events:[],markers:[],start:0,time:0,duration:0,drawn:-1,want:-1,selected:-1,
-      jump:group === 'alerts' ? e.seq : null,live:group !== 'alerts' && active.has(e.session)};
+      jump:history || group === 'alerts' ? e.seq : null,live:!history && group !== 'alerts' && active.has(e.session)};
     list();
     put('prompt','Загружаем события…');
     load(s);
@@ -291,6 +293,10 @@
       }
       if (!s.events.length) return put('prompt','Для этого сеанса нет событий.');
       put('status','');
+      if (first && s.history) {
+        s.meta = s.events[0];
+        if (!s.events.find(e => e.seq === s.jump)?.data) throw new Error();
+      }
       put('session',join([s.meta.user,target(s.meta)]) || action(s.meta));
       put('meta',join([clients[s.meta.client],s.meta.source,s.meta.policy && 'Политика '+s.meta.policy,
         s.mode === 'controlled' ? 'Строгий режим' : s.mode === 'interactive' && 'Интерактивный режим',stamp(s.events[0])]));
@@ -727,6 +733,15 @@
   };
   open.onclick = () => { root.showModal(); refresh(); };
   settings.addEventListener('click',() => { if (selection) pause(selection); });
+  const backToReport = document.getElementById('ssh-sim-return');
+  settings.addEventListener('playexample',event => {
+    const {session,seq,access} = event.detail;
+    if (disposed || !root.open || settings.hidden || selection?.token ||
+        summary?.access !== access || !/^[0-9a-f]{32}$/.test(session) || !Number.isSafeInteger(seq)) return;
+    event.preventDefault();
+    root.querySelector('[data-ssh-audit="sessions"]').click();
+    select({session,seq},true);
+  });
   document.addEventListener('sshsettingssaved',() => {
     if (disposed || !root.isConnected) return;
     // Saving can remove the current reviewer's own access. Drop the
@@ -763,8 +778,12 @@
     confirm.showModal();
   };
   el('back').onclick = () => confirm.close();
-  el('close').onclick = close;
-  root.oncancel = e => { e.preventDefault(); close(); };
+  function leave() {
+    if (!backToReport.hidden) backToReport.click();
+    else close();
+  }
+  el('close').onclick = leave;
+  root.oncancel = e => { e.preventDefault(); leave(); };
   el('refresh').onclick = () => { refresh(); if (selection) load(selection); };
   const poll = setInterval(update,1000);
   document.addEventListener('signedout',dispose);
