@@ -31,6 +31,7 @@ type sshSender interface {
 type sshContact struct {
 	Owner                      Visitor
 	Channel, Address, Revision string
+	Instance                   string
 }
 type sshChallenge struct {
 	contact  sshContact
@@ -42,7 +43,7 @@ type sshChallenge struct {
 }
 type sshDelivery struct {
 	sender   sshSender
-	config   sshnotify.Config
+	profile  deliveryProfile
 	mu       sync.Mutex
 	contacts map[string]sshContact
 	pending  map[string]*sshChallenge
@@ -68,33 +69,53 @@ type SSHChannels struct {
 const contactStore = "ssh-notifications-v1"
 
 func (m *Manager) loadSSHDelivery() error {
-	if m.cat.Publisher == nil || m.cat.Publisher.SSHNotifications == nil {
+	if m.cat.Publisher == nil {
 		return nil
 	}
-	cfg := *m.cat.Publisher.SSHNotifications
-	sender, err := sshnotify.New(cfg)
+	d := &sshDelivery{contacts: map[string]sshContact{}, pending: map[string]*sshChallenge{}, limits: map[string]time.Time{}}
+	d.profile.Revision = rand.Text()
+	if cfg := m.cat.Publisher.SSHNotifications; cfg != nil {
+		d.profile.Config = *cfg
+	}
+	var saved *deliveryProfile
+	if err := m.readDeliveryFile(deliveryStore, &saved); err != nil {
+		return err
+	}
+	if saved != nil {
+		d.profile = *saved
+	}
+	var err error
+	d.sender, err = d.profile.client()
 	if err != nil {
 		return err
 	}
-	d := &sshDelivery{sender: sender, config: cfg, contacts: map[string]sshContact{}, pending: map[string]*sshChallenge{}, limits: map[string]time.Time{}}
-	raw, err := os.ReadFile(filepath.Join(m.cat.StateDir, contactStore))
-	if err == nil {
-		data, err := m.box.Open(nil, nil, raw, []byte(contactStore))
-		defer clear(data)
-		if err != nil || json.Unmarshal(data, &d.contacts) != nil || d.contacts == nil {
-			return errors.New("не удалось открыть контакты аудиторов SSH")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+	if err = m.readDeliveryFile(contactStore, &d.contacts); err != nil || d.contacts == nil {
+		return errors.New("не удалось открыть контакты аудиторов SSH")
 	}
 	m.delivery = d
 	return nil
 }
 
-// Store only confirmed destinations. Replace the encrypted snapshot before
-// publishing any in-memory change. Pending codes never reach disk.
-func (m *Manager) saveContacts(contacts map[string]sshContact) error {
-	raw, err := json.Marshal(contacts)
+func (m *Manager) readDeliveryFile(name string, dst any) error {
+	raw, err := os.ReadFile(filepath.Join(m.cat.StateDir, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	data, err := m.box.Open(nil, nil, raw, []byte(name))
+	defer clear(data)
+	if err != nil || json.Unmarshal(data, dst) != nil {
+		return errors.New("не удалось открыть защищённые настройки уведомлений SSH")
+	}
+	return nil
+}
+
+// Store settings and confirmed contacts separately. The file name binds
+// each encrypted snapshot to its purpose. Pending codes never reach disk.
+func (m *Manager) writeDeliveryFile(name string, value any) error {
+	raw, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
@@ -104,7 +125,7 @@ func (m *Manager) saveContacts(contacts map[string]sshContact) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	_, err = f.Write(m.box.Seal(nil, nil, raw, []byte(contactStore)))
+	_, err = f.Write(m.box.Seal(nil, nil, raw, []byte(name)))
 	if err == nil {
 		err = f.Sync()
 	}
@@ -114,17 +135,28 @@ func (m *Manager) saveContacts(contacts map[string]sshContact) error {
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(f.Name(), filepath.Join(m.cat.StateDir, contactStore)); err != nil {
+	if err = os.Rename(f.Name(), filepath.Join(m.cat.StateDir, name)); err != nil {
 		return err
 	}
-	m.delivery.contacts = contacts
 	return nil
 }
 func contactKey(v Visitor, ch string) string {
 	return cardID(fmt.Sprintf("ssh-contact/%t/%s/%s/%s", v.Local, v.ObjectID, v.Principal, ch))
 }
-func (d *sshDelivery) enabled(ch string) bool {
-	return ch == sshnotify.Email && d.config.SMTP != nil || ch == sshnotify.Telegram && d.config.Telegram != nil
+func enabled(cfg sshnotify.Config, ch string) bool {
+	return ch == sshnotify.Email && cfg.SMTP != nil || ch == sshnotify.Telegram && cfg.Telegram != nil || ch == sshnotify.Mattermost && cfg.Mattermost != nil
+}
+
+// Mattermost user IDs are scoped to one installation.
+func applicable(c sshContact, cfg sshnotify.Config) bool {
+	return c.Channel != sshnotify.Mattermost || cfg.Mattermost != nil && strings.TrimSuffix(cfg.Mattermost.URL, "/") == c.Instance
+}
+func (d *sshDelivery) contact(slot string) sshContact {
+	c := d.contacts[slot]
+	if !applicable(c, d.profile.Config) {
+		return sshContact{}
+	}
+	return c
 }
 func (b *Broker) SSHChannels(v Visitor, admin bool, done <-chan struct{}) (SSHChannels, error) {
 	out := SSHChannels{Channels: []SSHChannel{}}
@@ -138,15 +170,16 @@ func (b *Broker) SSHChannels(v Visitor, admin bool, done <-chan struct{}) (SSHCh
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.config.Telegram != nil {
-		out.Bot = d.config.Telegram.Bot
+	cfg := d.profile.Config
+	if cfg.Telegram != nil {
+		out.Bot = cfg.Telegram.Bot
 	}
-	for _, ch := range []string{sshnotify.Email, sshnotify.Telegram} {
-		if !d.enabled(ch) {
+	for _, ch := range []string{sshnotify.Email, sshnotify.Telegram, sshnotify.Mattermost} {
+		if !enabled(cfg, ch) {
 			continue
 		}
 		item := SSHChannel{Channel: ch}
-		if c, ok := d.contacts[contactKey(v, ch)]; ok {
+		if c := d.contact(contactKey(v, ch)); c.Revision != "" {
 			item.Revision = c.Revision
 			if ch == sshnotify.Email {
 				_, domain, _ := strings.Cut(c.Address, "@")
@@ -165,14 +198,8 @@ func (b *Broker) EditSSHContact(ctx context.Context, v Visitor, admin bool, done
 	if d == nil || v.ObjectID == "" || reviewExpired(done) || len(m.sshRights(v, admin)) == 0 {
 		return ErrHidden
 	}
-	if !d.enabled(e.Channel) {
-		return ErrContact
-	}
 	slot := contactKey(v, e.Channel)
 	if e.Action == "start" {
-		if !sshnotify.Valid(e.Channel, e.Address) {
-			return ErrContact
-		}
 		return d.begin(ctx, v, done, slot, e)
 	}
 	d.mu.Lock()
@@ -180,7 +207,13 @@ func (b *Broker) EditSSHContact(ctx context.Context, v Visitor, admin bool, done
 	if ctx.Err() != nil || reviewExpired(done) || len(m.sshRights(v, admin)) == 0 {
 		return ErrHidden
 	}
-	if e.Revision != d.contacts[slot].Revision {
+	if d.sender == nil {
+		return ErrHidden
+	}
+	if !enabled(d.profile.Config, e.Channel) {
+		return ErrContact
+	}
+	if e.Revision != d.contact(slot).Revision {
 		return ErrConflict
 	}
 	contacts := maps.Clone(d.contacts)
@@ -203,9 +236,10 @@ func (b *Broker) EditSSHContact(ctx context.Context, v Visitor, admin bool, done
 	default:
 		return ErrContact
 	}
-	if err := m.saveContacts(contacts); err != nil {
+	if err := m.writeDeliveryFile(contactStore, contacts); err != nil {
 		return ErrDelivery
 	}
+	d.contacts = contacts
 	delete(d.pending, slot)
 	log.Printf("SSH · канал уведомлений %s · %s · пользователь %q", e.Channel, e.Action, v.Principal)
 	b.sshNotices.notify()
@@ -218,10 +252,22 @@ func (d *sshDelivery) begin(ctx context.Context, v Visitor, done <-chan struct{}
 		return ErrDelivery
 	}
 	now := time.Now()
-	a := &sshChallenge{contact: sshContact{v, e.Channel, e.Address, rand.Text()}, code: fmt.Sprintf("%08d", n.Int64()), expires: now.Add(5 * time.Minute), done: done}
+	a := &sshChallenge{contact: sshContact{Owner: v, Channel: e.Channel, Address: e.Address, Revision: rand.Text()}, code: fmt.Sprintf("%08d", n.Int64()), expires: now.Add(5 * time.Minute), done: done}
 	dest := cardID("verify/" + e.Channel + "/" + strings.ToLower(e.Address))
 	d.mu.Lock()
-	if d.contacts[slot].Revision != e.Revision {
+	if d.sender == nil {
+		d.mu.Unlock()
+		return ErrHidden
+	}
+	if !enabled(d.profile.Config, e.Channel) || !sshnotify.ValidRecipient(e.Channel, e.Address) {
+		d.mu.Unlock()
+		return ErrContact
+	}
+	sender := d.sender
+	if e.Channel == sshnotify.Mattermost {
+		a.contact.Instance = strings.TrimSuffix(d.profile.Config.Mattermost.URL, "/")
+	}
+	if d.contact(slot).Revision != e.Revision {
 		d.mu.Unlock()
 		return ErrConflict
 	}
@@ -243,7 +289,7 @@ func (d *sshDelivery) begin(ctx context.Context, v Visitor, done <-chan struct{}
 	d.pending[slot] = a
 	d.mu.Unlock()
 	msg := "Маяк · подтверждение контакта SSH\nКод " + a.code + " действует 5 минут. Введите его только в портале «Маяка». Если вы не запрашивали код, проигнорируйте сообщение."
-	result := d.sender.Send(ctx, e.Channel, e.Address, msg)
+	result := sender.Send(ctx, e.Channel, e.Address, msg)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.pending[slot] != a {
@@ -252,6 +298,13 @@ func (d *sshDelivery) begin(ctx context.Context, v Visitor, done <-chan struct{}
 	if !result.Accepted || reviewExpired(done) {
 		delete(d.pending, slot)
 		return ErrDelivery
+	}
+	if e.Channel == sshnotify.Mattermost {
+		if result.Pinned == "" {
+			delete(d.pending, slot)
+			return ErrDelivery
+		}
+		a.contact.Address = result.Pinned
 	}
 	a.sent = true
 	return nil

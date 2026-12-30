@@ -88,10 +88,11 @@ func (b *Broker) jobs() map[string]noticeJob {
 	}
 	d := b.Directory.delivery
 	d.mu.Lock()
+	cfg := d.profile.Config
 	contacts := maps.Clone(d.contacts)
 	d.mu.Unlock()
 	for _, c := range contacts {
-		if !d.enabled(c.Channel) {
+		if !enabled(cfg, c.Channel) || !applicable(c, cfg) {
 			continue
 		}
 		rights := b.deliveryRights(c.Owner)
@@ -112,16 +113,17 @@ func (b *Broker) deliver(ctx context.Context, job noticeJob) sshnotify.Result {
 	d := b.Directory.delivery
 	c, s := job.contact, job.session
 	d.mu.Lock()
-	current := d.contacts[contactKey(c.Owner, c.Channel)]
+	current := d.contact(contactKey(c.Owner, c.Channel))
+	cfg, sender := d.profile.Config, d.sender
 	d.mu.Unlock()
-	if current.Revision != c.Revision || !b.deliveryRights(c.Owner)[dbaudit.SSHScopeID(s.target)] {
+	if !enabled(cfg, c.Channel) || current.Revision != c.Revision || !b.deliveryRights(c.Owner)[dbaudit.SSHScopeID(s.target)] {
 		return sshnotify.Result{}
 	}
 	n, ok := s.notice(c.Owner, nil, true)
 	if !ok || n.ID != job.notice.ID {
 		return sshnotify.Result{}
 	}
-	return d.sender.Send(ctx, c.Channel, c.Address, deliveryText(d.config.PortalURL, n))
+	return sender.Send(ctx, c.Channel, c.Address, deliveryText(cfg.PortalURL, n))
 }
 
 func (b *Broker) StartSSHDelivery(parent context.Context) {

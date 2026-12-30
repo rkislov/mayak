@@ -529,12 +529,77 @@
    <button id="ssh-audit-apply" class="choice ad-primary">Завершить</button>
   </div>
  </dialog>
+ <dialog id="ssh-routes" class="tile text-ink backdrop:bg-black/50 m-auto w-[min(94vw,730px)] max-h-[92dvh] overflow-auto" aria-labelledby="ssh-routes-title">
+  <header class="flex items-center gap-3 p-4 sm:px-6">
+   <div class="icon max-sm:hidden"><svg viewBox="0 0 24 24" class="size-5 fill-none stroke-current stroke-2" aria-hidden="true"><use href="#ssh-notice-bell"/></svg></div>
+   <div class="mr-auto">
+    <h2 class="text-xl font-semibold tracking-tight" id="ssh-routes-title">Каналы уведомлений</h2>
+    <p class="text-xs text-muted mt-1">Подключения и согласование операций SSH</p>
+   </div>
+   <button id="ssh-routes-close" class="choice bg-soft text-accent" autofocus>Закрыть</button>
+  </header>
+  <div class="bg-[var(--bg)] p-3 sm:p-5 grid gap-3">
+   <div class="grid grid-cols-3 gap-2 sm:gap-3" id="ssh-routes-tabs" role="group" aria-label="Канал доставки"></div>
+   <form id="ssh-routes-form" method="dialog" autocomplete="off" hidden>
+    <fieldset id="ssh-routes-fields" class="grid gap-3 min-w-0">
+     <section class="tile p-4 sm:p-5 grid gap-3 sm:grid-cols-2 min-w-0">
+      <label class="col-span-full">Адрес портала для всех каналов
+       <input class="ad-field" name="portal" type="url" required pattern="https://.+" placeholder="https://mayak.example.org">
+      </label>
+      <label data-fields="email">Сервер SMTP и порт
+       <input class="ad-field" name="smtp" required placeholder="smtp.example.org:587">
+      </label>
+      <label data-fields="email">Защита соединения
+       <select class="ad-field" name="mode">
+        <option value="starttls">STARTTLS</option><option value="tls">TLS с начала соединения</option>
+       </select>
+      </label>
+      <label class="col-span-full" data-fields="email">Адрес отправителя
+       <input class="ad-field" name="from" type="email" required placeholder="mayak@example.org">
+      </label>
+      <label data-fields="email">Пользователь SMTP
+       <input class="ad-field" name="username" placeholder="Без авторизации">
+      </label>
+      <label data-fields="telegram">Имя бота Telegram
+       <input class="ad-field" name="bot" required placeholder="ExampleMayakBot">
+      </label>
+      <label data-fields="mattermost">Сервер Mattermost
+       <input class="ad-field" name="mattermost" type="url" required pattern="https://.+" placeholder="https://chat.example.org">
+      </label>
+      <label><span id="ssh-routes-credential"></span>
+       <input class="ad-field" name="secret" type="password" maxlength="4096" autocomplete="new-password">
+      </label>
+      <p class="text-xs text-muted col-span-full" id="ssh-routes-hint"></p>
+     </section>
+     <section class="tile p-4 sm:p-5 min-w-0 grid gap-2">
+      <h3 class="font-semibold text-sm">Тестовое уведомление</h3>
+      <div class="flex flex-wrap gap-2">
+       <input class="ad-field flex-1 basis-48" name="recipient" aria-label="Получатель тестового уведомления">
+       <button class="choice bg-soft text-accent" type="button" id="ssh-routes-test">
+        <svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linejoin="round" class="size-4" aria-hidden="true"><path d="m3 11 18-8-7 18-3-7-8-3Zm8 3L21 3"/></svg>Отправить тест
+       </button>
+      </div>
+      <p id="ssh-routes-recipient" class="text-xs text-muted"></p>
+     </section>
+     <div class="flex flex-wrap gap-2 justify-end items-center">
+      <button id="ssh-routes-remove" class="choice mr-auto" type="button">Отключить канал</button>
+      <button id="ssh-routes-reset" class="choice text-accent" type="button">Сбросить</button>
+      <button id="ssh-routes-save" class="choice ad-primary" type="submit">Сохранить</button>
+     </div>
+    </fieldset>
+   </form>
+   <p role="status" id="ssh-routes-status" class="text-sm break-words empty:hidden"></p>
+  </div>
+ </dialog>
  <dialog id="ssh-settings" class="tile m-auto text-ink backdrop:bg-black/50" aria-labelledby="ssh-settings-title">
   <header class="flex flex-wrap gap-3 items-center p-4 sm:px-6">
    <div class="mr-auto">
     <h2 class="text-xl font-semibold tracking-tight" id="ssh-settings-title">Настройки аудита SSH</h2>
     <p class="text-xs text-muted mt-1">Правила серверов и доступ к записям</p>
    </div>
+   <button id="ssh-routes-open" class="choice bg-soft text-accent" aria-haspopup="dialog" aria-controls="ssh-routes" hidden>
+    <svg viewBox="0 0 24 24" class="size-4 fill-none stroke-current stroke-2" aria-hidden="true"><use href="#ssh-notice-bell"/></svg>Каналы уведомлений
+   </button>
    <button id="ssh-settings-close" class="choice bg-soft text-accent" autofocus>Закрыть</button>
   </header>
   <p id="ssh-settings-loading" class="flex-1 text-center p-8 text-sm text-muted" role="status">Загружаем настройки…</p>

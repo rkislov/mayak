@@ -252,6 +252,19 @@
   #ssh-audit-inspector{overflow:visible}
  }
 }
+@source "./ssh-delivery.js";
+@layer components{
+ #ssh-routes .tile{@apply rounded-2xl}
+ #ssh-routes label{@apply text-xs font-medium grid gap-1.5 min-w-0}
+ #ssh-routes .ad-field{@apply py-2.5 text-sm}
+ #ssh-routes .choice{@apply text-sm px-4 py-2.5 rounded-xl disabled:opacity-60}
+ #ssh-routes-tabs button{@apply grid gap-1 text-left p-2.5 sm:p-4 cursor-pointer border-2 border-transparent min-w-0 text-xs sm:text-sm font-semibold}
+ #ssh-routes-tabs [aria-pressed=true]{@apply border-accent text-accent}
+ #ssh-routes-tabs small{@apply flex gap-1.5 items-center font-normal text-muted text-[11px] sm:text-xs}
+ #ssh-routes-tabs small::before{@apply size-2 rounded-full bg-line;content:""}
+ #ssh-routes-tabs [data-active=true] small::before{@apply bg-accent}
+ #ssh-routes-status[data-error=true]{@apply pl-2;border-inline-start:3px solid #e57a39}
+}
 @source "./ssh-settings.js";
 @layer components{
  #ssh-settings{@apply w-[min(96vw,1240px)] h-[min(94dvh,875px)] max-w-none max-h-none overflow-hidden}

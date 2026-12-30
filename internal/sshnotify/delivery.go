@@ -1,5 +1,4 @@
-// Package sshnotify delivers plain-text SSH alerts. Deployment files alone
-// select network endpoints, credentials and trust anchors.
+// Package sshnotify delivers SSH alerts over authenticated TLS channels.
 package sshnotify
 
 import (
@@ -29,15 +28,17 @@ import (
 )
 
 const (
-	Email    = "email"
-	Telegram = "telegram"
-	Timeout  = 8 * time.Second
+	Email      = "email"
+	Telegram   = "telegram"
+	Mattermost = "mattermost"
+	Timeout    = 8 * time.Second
 )
 
 type Config struct {
-	PortalURL string          `json:"portal_url"`
-	SMTP      *SMTPConfig     `json:"smtp,omitempty"`
-	Telegram  *TelegramConfig `json:"telegram,omitempty"`
+	PortalURL  string            `json:"portal_url"`
+	SMTP       *SMTPConfig       `json:"smtp,omitempty"`
+	Telegram   *TelegramConfig   `json:"telegram,omitempty"`
+	Mattermost *MattermostConfig `json:"mattermost,omitempty"`
 }
 type SMTPConfig struct {
 	Address      string `json:"address"`
@@ -53,7 +54,17 @@ type TelegramConfig struct {
 	API       string `json:"api_url,omitempty"`
 	CA        string `json:"ca,omitempty"`
 }
+type MattermostConfig struct {
+	URL       string `json:"url"`
+	TokenFile string `json:"token_file,omitempty"`
+	CA        string `json:"ca,omitempty"`
+}
+
+// Secrets are write-only portal overrides. Deployment paths never come from the browser.
+type Secrets struct{ SMTP, Telegram, Mattermost string }
+
 type Client struct {
+	mm       *mattermostClient
 	smtp     *SMTPConfig
 	tls      *tls.Config
 	password string
@@ -73,6 +84,8 @@ func Valid(channel, address string) bool {
 		}
 		a, err := mail.ParseAddress(address)
 		return err == nil && a.Address == address
+	case Mattermost:
+		return usernamePattern.MatchString(address) || validPinned(address)
 	case Telegram:
 		id, err := strconv.ParseInt(address, 10, 64)
 		return err == nil && id > 0 && id < 1<<52 && strconv.FormatInt(id, 10) == address
@@ -112,8 +125,32 @@ func trust(path string) (*tls.Config, error) {
 	return cfg, nil
 }
 
-func New(cfg Config) (*Client, error) {
-	if !secure(cfg.PortalURL) || cfg.SMTP == nil && cfg.Telegram == nil {
+func New(cfg Config) (*Client, error) { return NewWithSecrets(cfg, Secrets{}) }
+
+func credential(value, file string) string {
+	if value == "" {
+		return secret(file)
+	}
+	if file != "" || strings.ContainsAny(value, "\r\n\x00") || len(value) > 4096 {
+		return ""
+	}
+	return value
+}
+
+func botHTTP(ca string) (*http.Client, error) {
+	tc, err := trust(ca)
+	if err != nil {
+		return nil, err
+	}
+	return &http.Client{Timeout: Timeout, Transport: &http.Transport{TLSClientConfig: tc, IdleConnTimeout: 30 * time.Second, MaxIdleConnsPerHost: 4}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
+}
+
+func ValidPortal(raw string) bool {
+	return secure(raw) && len(raw) <= 1024 && !strings.ContainsAny(raw, "\r\n\t ()<>*")
+}
+
+func NewWithSecrets(cfg Config, values Secrets) (*Client, error) {
+	if !ValidPortal(cfg.PortalURL) || cfg.SMTP == nil && cfg.Telegram == nil && cfg.Mattermost == nil {
 		return nil, errors.New("для уведомлений SSH нужны HTTPS-адрес портала и канал доставки")
 	}
 	c := &Client{}
@@ -121,11 +158,11 @@ func New(cfg Config) (*Client, error) {
 		host, port, err := net.SplitHostPort(s.Address)
 		n, e := strconv.ParseUint(port, 10, 16)
 		if err != nil || host == "" || e != nil || n == 0 || !Valid(Email, s.From) || (s.Mode != "" && s.Mode != "tls" && s.Mode != "starttls") ||
-			(s.Username == "") != (s.PasswordFile == "") || strings.ContainsAny(s.Username, "\r\n\x00") {
+			(s.Username == "") != (s.PasswordFile == "" && values.SMTP == "") || strings.ContainsAny(s.Username, "\r\n\x00") {
 			return nil, errors.New("проверьте настройки SMTP для SSH")
 		}
-		if s.PasswordFile != "" {
-			c.password = secret(s.PasswordFile)
+		if s.Username != "" {
+			c.password = credential(values.SMTP, s.PasswordFile)
 			if c.password == "" {
 				return nil, errors.New("нужен закрытый файл пароля SMTP")
 			}
@@ -142,16 +179,27 @@ func New(cfg Config) (*Client, error) {
 		if api == "" {
 			api = "https://api.telegram.org"
 		}
-		token := secret(t.TokenFile)
+		token := credential(values.Telegram, t.TokenFile)
 		if !secure(api) || !tokenPattern.MatchString(token) || !botPattern.MatchString(t.Bot) {
 			return nil, errors.New("проверьте HTTPS-адрес, имя бота и закрытый файл токена Telegram")
 		}
-		tc, err := trust(t.CA)
+		hc, err := botHTTP(t.CA)
 		if err != nil {
 			return nil, err
 		}
 		c.api = strings.TrimSuffix(api, "/") + "/bot" + token + "/sendMessage"
-		c.http = &http.Client{Timeout: Timeout, Transport: &http.Transport{TLSClientConfig: tc, IdleConnTimeout: 30 * time.Second, MaxIdleConnsPerHost: 4}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		c.http = hc
+	}
+	if m := cfg.Mattermost; m != nil {
+		token := credential(values.Mattermost, m.TokenFile)
+		if !secure(m.URL) || !mmToken.MatchString(token) {
+			return nil, errors.New("проверьте HTTPS-адрес и токен бота Mattermost")
+		}
+		hc, err := botHTTP(m.CA)
+		if err != nil {
+			return nil, err
+		}
+		c.mm = &mattermostClient{strings.TrimSuffix(m.URL, "/") + "/api/v4", token, hc}
 	}
 	return c, nil
 }
@@ -160,6 +208,7 @@ func New(cfg Config) (*Client, error) {
 // SMTP replies can contain the address. Retry only transient failures.
 type Result struct {
 	Accepted   bool
+	Pinned     string // stable direct-message recipient returned during verification
 	RetryAfter time.Duration
 }
 
@@ -172,6 +221,8 @@ func (c *Client) Send(ctx context.Context, channel, address, body string) Result
 	switch {
 	case channel == Email && c.smtp != nil:
 		return c.sendMail(ctx, address, body)
+	case channel == Mattermost && c.mm != nil:
+		return c.mm.send(ctx, address, body)
 	case channel == Telegram && c.http != nil:
 		return c.sendTelegram(ctx, address, body)
 	}

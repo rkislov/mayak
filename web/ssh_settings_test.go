@@ -135,6 +135,28 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	request(reader, "POST", delivery, ad.SSHContactEdit{Action: "start", Channel: "email"}, 404, nil)
 	request(reader, "POST", delivery, map[string]string{"token_file": "ignored"}, 400, nil)
 	request(reader, "GET", delivery+"/"+strings.Repeat("a", 32), nil, 404, nil)
+	const routes = "/api/ssh-notifications"
+	for _, path := range []string{routes, "/ssh-delivery.js"} {
+		request(reader, "GET", path, nil, 403, nil)
+	}
+	request(reader, "POST", routes+"/test", struct{}{}, 403, nil)
+	request(reader, "PUT", routes, struct{}{}, 403, nil)
+	request(admin, "GET", "/ssh-delivery.js", nil, 200, nil)
+	var cfg ad.DeliveryView
+	request(admin, "GET", routes, nil, 200, &cfg)
+	if cfg.Revision == "" || len(cfg.Channels) != 0 {
+		t.Fatal("expected empty server settings")
+	}
+	request(admin, "PUT", routes, map[string]string{"password_file": "/invalid"}, 400, nil)
+	draft := ad.DeliveryEdit{Revision: cfg.Revision, Portal: "https://portal.example", Channel: "email", Address: "smtp.example:587", From: "test@example.org", Enabled: &on}
+	request(admin, "POST", routes+"/test", draft, 422, nil)
+	request(admin, "PUT", routes, draft, 200, &cfg)
+	request(admin, "PUT", routes, draft, 409, nil)
+	channels = ad.SSHChannels{}
+	request(reader, "GET", delivery, nil, 200, &channels)
+	if len(channels.Channels) != 1 || channels.Channels[0].Channel != "email" {
+		t.Fatal("not enabled immediately")
+	}
 	var snapshot sshNoticePage
 	request(reader, "GET", inbox, nil, 200, &snapshot)
 	if snapshot.Profile != "local:reader" || snapshot.Notices == nil || len(snapshot.Notices) != 0 || snapshot.Now.IsZero() {
@@ -198,6 +220,9 @@ func TestSSHDeploymentLimitsEditors(t *testing.T) {
 	pub := sshSettingsPublisher()
 	pub["ssh_audit"] = map[string]any{"managers": []string{"local:security"}, "reviewers": []string{"local:admin"}}
 	_, request, _, admin, _ := testPortal(t, pub, rand.Text())
+	request(admin, "GET", "/api/ssh-notifications", nil, 403, nil)
+	request(admin, "POST", "/api/ssh-notifications/test", struct{}{}, 403, nil)
+	request(admin, "PUT", "/api/ssh-notifications", struct{}{}, 403, nil)
 	request(admin, "GET", settingsPath, nil, 403, nil)
 	request(admin, "PUT", settingsPath, struct{}{}, 403, nil)
 	var summary ad.SSHAuditSummary

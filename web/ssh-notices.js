@@ -164,7 +164,8 @@ function setupSSHNotices({attached, openRequest}) {
   function contact(item,bot,signal) {
     const form = document.getElementById('ssh-delivery-row').content.firstElementChild.cloneNode(true);
     const email = item.channel==='email';
-    const name = email ? 'Электронная почта' : 'Telegram';
+    const mm = item.channel==='mattermost';
+    const name = email ? 'Электронная почта' : mm ? 'Mattermost' : 'Telegram';
     const edit = form.querySelector('[data-edit]'), field = form.querySelector('input');
     const status = form.querySelector('[role=status]'), action = form.querySelector('[type=button]');
     const submit = form.querySelector('[type=submit]'), help = edit.querySelector('p');
@@ -183,12 +184,13 @@ function setupSSHNotices({attached, openRequest}) {
       if (edit.hidden) return;
       const code = step==='confirm';
       field.type = !code && email ? 'email' : 'text';
-      field.inputMode = !code && email ? 'email' : 'numeric';
-      field.maxLength = code ? 8 : email ? 254 : 16;
-      field.placeholder = code ? 'Код из 8 цифр' : email ? 'name@example.org' : 'Числовой ID личного чата';
+      field.inputMode = code ? 'numeric' : email ? 'email' : mm ? 'text' : 'numeric';
+      field.maxLength = code ? 8 : email ? 254 : mm ? 64 : 16;
+      field.placeholder = code ? 'Код из 8 цифр' : email ? 'name@example.org' : mm ? 'Имя в Mattermost' : 'Числовой ID личного чата';
       field.setAttribute('aria-label',code ? 'Код подтверждения · '+name : name);
       help.textContent = code ? 'Код отправлен. Подтвердите контакт в течение пяти минут.' :
         email ? 'На этот адрес придёт одноразовый код.' :
+          mm ? 'Введите имя пользователя без @. Бот пришлёт код в личные сообщения Mattermost.' :
           'Начните диалог с @'+bot+' в Telegram. Введите числовой ID личного чата с ботом. Группы не поддерживаются.';
       submit.textContent = code ? 'Подтвердить' : 'Получить код';
       field.focus();
@@ -196,7 +198,7 @@ function setupSSHNotices({attached, openRequest}) {
     async function apply() {
       if (busy) return;
       const data = {action:step,channel:item.channel,revision:item.revision};
-      if (step==='start') data.address = field.value.trim();
+      if (step==='start') data.address = mm ? field.value.trim().replace(/^@/,'').toLowerCase() : field.value.trim();
       if (step==='confirm') data.code = field.value.trim();
       busy = action.disabled = submit.disabled = true;
       status.textContent = step==='start' ? 'Отправляем код…' : 'Сохраняем…';
