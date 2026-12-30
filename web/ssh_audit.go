@@ -72,6 +72,7 @@ func sshAuditRoutes(mux *http.ServeMux, b *ad.Broker) {
 		}
 		json.NewEncoder(w).Encode(summary)
 	})
+	read("GET /api/ssh-audit/notices", sshNoticeHandler(b))
 	read("GET /api/ssh-audit/{session}", func(w http.ResponseWriter, r *http.Request, id webauth.Identity) {
 		var after int64
 		if raw := r.URL.Query().Get("after"); raw != "" {

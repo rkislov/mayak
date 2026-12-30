@@ -186,7 +186,7 @@ func (b *Broker) sshTarget(s *sshSession, p publication, d destination, cols, ro
 		if !s.rec.full {
 			return sshgate.Target{}, ErrSSHAudit
 		}
-		s.review = &sshReview{ready: make(chan struct{}), until: s.rec.start.Add(observerWait)}
+		s.review = &sshReview{notices: &b.sshNotices, ready: make(chan struct{}), until: s.rec.start.Add(observerWait)}
 		if err := s.observeEvent("waiting", "Ожидание независимого аудитора", false); err != nil {
 			return sshgate.Target{}, err
 		}
@@ -211,6 +211,7 @@ func (b *Broker) sshTarget(s *sshSession, p publication, d destination, cols, ro
 		t.Audit = func(e sshgate.Event) error { return s.sshEvent(m, e) }
 	}
 	if s.review != nil {
+		b.sshNotices.notify()
 		if err := s.waitReviewer(m); err != nil {
 			return sshgate.Target{}, err
 		}

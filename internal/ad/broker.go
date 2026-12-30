@@ -30,6 +30,7 @@ type Broker struct {
 	ssh          map[string]*sshSession
 	sshWG        sync.WaitGroup
 	sshActive    map[string]*sshSession
+	sshNotices   sshNoticeSignal
 	stopMenu     context.CancelFunc
 	db           map[string]*dbSession
 	dbWG         sync.WaitGroup

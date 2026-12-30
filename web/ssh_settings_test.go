@@ -1,13 +1,16 @@
 package web
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rkislov/mayak/internal/ad"
 	"github.com/rkislov/mayak/internal/localuser"
@@ -29,6 +32,9 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	request(admin, "GET", "/api/users", nil, 200, &users)
 	request(admin, "PUT", "/api/users", localuser.Edit{Revision: users.Revision, Username: "reader", Password: password}, 200, nil)
 	reader := login("reader", password)
+	const inbox = "/api/ssh-audit/notices"
+	request(reader, "GET", inbox, nil, 403, nil)
+	request(reader, "GET", "/ssh-notices.js", nil, 403, nil)
 	request(reader, "GET", settingsPath, nil, 403, nil)
 	request(reader, "GET", "/api/ssh-audit", nil, 403, nil)
 	request(reader, "PUT", settingsPath, struct{}{}, 403, nil)
@@ -115,6 +121,32 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	}
 	request(reader, "PUT", settingsPath, change, 403, nil)
 	request(reader, "GET", "/ssh-audit.js", nil, 200, nil)
+	request(reader, "GET", "/ssh-notices.js", nil, 200, nil)
+	request(admin, "GET", inbox, nil, 403, nil)
+	var snapshot sshNoticePage
+	request(reader, "GET", inbox, nil, 200, &snapshot)
+	if snapshot.Profile != "local:reader" || snapshot.Notices == nil || len(snapshot.Notices) != 0 || snapshot.Now.IsZero() {
+		t.Fatal("initial inbox")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	stream, err := http.NewRequestWithContext(ctx, "GET", srv.URL+inbox, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream.Header.Set("Accept", "text/event-stream")
+	feed, err := reader.Do(stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer feed.Body.Close()
+	if feed.StatusCode != 200 || feed.Header.Get("Cache-Control") != "no-store" || feed.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatal("unexpected notice stream", feed.StatusCode)
+	}
+	events := bufio.NewScanner(feed.Body)
+	if !events.Scan() || !strings.HasPrefix(events.Text(), "data: ") || !strings.Contains(events.Text(), `"notices":[]`) || !events.Scan() || events.Text() != "" {
+		t.Fatal("no initial snapshot", events.Err())
+	}
 	var cards []ad.Card
 	request(reader, "GET", "/api/desktops", nil, 200, &cards)
 	if len(cards) != 0 {
@@ -126,6 +158,9 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	}
 	body, err := io.ReadAll(page.Body)
 	page.Body.Close()
+	if !bytes.Contains(body, []byte(`data-account="local:reader"`)) || !bytes.Contains(body, []byte(`src="/ssh-notices.js"`)) {
+		t.Fatal("notice client or profile missing")
+	}
 	if err != nil || !bytes.Contains(body, []byte(`src="/ssh-audit.js"`)) || bytes.Contains(body, []byte(`src="/ssh-settings.js"`)) || bytes.Contains(body, []byte(`src="/db-audit.js"`)) {
 		t.Fatal("incorrect scripts for read-only observer")
 	}
@@ -139,6 +174,10 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	}
 	request(admin, "PUT", settingsPath, change, 200, &view)
 	request(reader, "GET", "/api/ssh-audit", nil, 403, nil)
+	if !events.Scan() || events.Text() != "event: revoked" {
+		t.Fatal("live notice stream survived revocation", events.Err())
+	}
+	request(reader, "GET", inbox, nil, 403, nil)
 	request(reader, "GET", history, nil, 403, nil)
 	request(reader, "GET", "/ssh-audit.js", nil, 403, nil)
 }

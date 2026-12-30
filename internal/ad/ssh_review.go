@@ -22,6 +22,7 @@ var ErrSSHReview = errors.New("ожидание аудитора заверше�
 // All fields except ready are protected by mu. Neither the broker lock
 // nor a journal lock may be held while waiting for an auditor or decision.
 type sshReview struct {
+	notices      *sshNoticeSignal
 	mu           sync.Mutex
 	ready        chan struct{}
 	reviewer     Visitor
@@ -87,7 +88,7 @@ func (s *sshSession) reviewState(v Visitor) string {
 		return "self"
 	case g.done == nil:
 		return "waiting"
-	case g.pending != nil:
+	case g.pending != nil && g.reviewer == v:
 		return "pending"
 	default:
 		return "observing"
@@ -146,6 +147,7 @@ func (s *sshSession) loseLocked(status, message string) {
 		return
 	}
 	g.ended = true
+	g.notices.notify()
 	_ = s.observeEvent(status, message, status != "left")
 	s.cancel()
 }
@@ -243,6 +245,7 @@ func (b *Broker) ReviewSSH(v Visitor, admin bool, done <-chan struct{}, id strin
 		}
 		g.done, g.reviewer, g.admin, g.token = done, v, admin, rand.Text()
 		g.until = time.Now().Add(observerLease)
+		g.notices.notify()
 		return SSHReviewResult{Token: g.token}, nil
 	}
 	if g.done == nil || g.done != done || g.reviewer != v || g.token != action.Token || !s.presentLocked(m) {
@@ -291,6 +294,7 @@ func (b *Broker) ReviewSSH(v Visitor, admin bool, done <-chan struct{}, id strin
 			return zero, err
 		}
 		g.pending = nil
+		g.notices.notify()
 		a.result <- approved
 	default:
 		return zero, ErrConflict
@@ -311,6 +315,7 @@ func (s *sshSession) approveSSH(m *Manager, command string, closed <-chan struct
 		return false, err
 	}
 	g.pending = a
+	g.notices.notify()
 	g.mu.Unlock()
 	timer := time.NewTimer(time.Until(a.Expires))
 	defer timer.Stop()
@@ -336,6 +341,7 @@ func (s *sshSession) approveSSH(m *Manager, command string, closed <-chan struct
 			}
 		}
 		g.pending = nil
+		g.notices.notify()
 		return false, s.approvalEvent(a, "timeout", "Время согласования истекло")
 	}
 }
@@ -354,4 +360,5 @@ func (s *sshSession) closeReview() {
 		_ = s.observeEvent("left", "Наблюдение завершено · "+g.reviewer.Principal, false)
 	}
 	g.ended = true
+	g.notices.notify()
 }

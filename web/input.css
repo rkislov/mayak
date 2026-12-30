@@ -350,3 +350,15 @@
  #ssh-settings-approval .ssh-setting-option{@apply font-mono}
  #ssh-settings-approval .ssh-setting-option small{@apply font-sans}
 }
+
+@source "./ssh-notices.js";
+@layer components {
+ #ssh-alerts-open,#ssh-alerts-audit{@apply gap-1.5 px-3}
+ .ssh-alerts-badge:not(:empty){@apply rounded-full bg-orange-100 text-orange-900 text-xs py-0.5 px-2 tabular-nums}
+ #ssh-alerts-banner .choice,#ssh-alerts .choice{@apply text-xs rounded-xl py-2.5 px-3}
+ #ssh-alerts-banner{border-inline-start:4px solid #e57a39}
+ .ssh-alert-row{@apply flex gap-3 flex-wrap items-center rounded-2xl p-3 text-sm min-w-0;border:1px solid var(--line)}
+ .ssh-alert-row button:disabled{@apply opacity-60 cursor-default}
+ .ssh-alert-row time{@apply tabular-nums}
+ #ssh-alerts-list:empty{@apply hidden}
+}

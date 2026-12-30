@@ -443,6 +443,7 @@ func (b *Broker) SaveSSHConfiguration(ctx context.Context, admin string, edit SS
 		}
 	}
 	b.mu.Unlock()
+	b.sshNotices.notify()
 	// Revoke reviewers before the next settings write, even if a subsequent
 	// edit restores the exact same assignments between two monitor ticks.
 	for _, s := range supervised {

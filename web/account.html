@@ -6,7 +6,7 @@ Active Directory</a>{{end}}{{end}}
 <form id="account" class="tile max-w-full flex items-center gap-2 p-1 pl-4" method="post" action="/logout">
 <div class="min-w-0">
  <span class="flex items-center gap-1.5 text-xs text-accent font-semibold"><span class="size-2 rounded-full shrink-0 bg-accent"></span>{{if .Local}}Локальная учётная запись{{else}}Kerberos{{end}}{{if .Admin}} · Администратор{{end}}{{if .ObjectID}} · AD · {{if .Operator}}Управление{{else}}Просмотр{{end}}{{end}}</span>
- <bdi id="principal" data-profile="{{.Profile}}" class="block max-w-56 truncate text-sm font-medium" title="{{.Principal}}">{{.Principal}}</bdi>
+ <bdi id="principal" data-account="{{.Profile}}" class="block max-w-56 truncate text-sm font-medium" title="{{.Principal}}">{{.Principal}}</bdi>
  {{if .ObjectID}}<span class="block text-xs text-muted">Сверка AD <time id="ad-sync" datetime="{{.Synced.Format "2006-01-02T15:04:05Z"}}">{{.Synced.Format "15:04:05"}} UTC</time></span>{{end}}
 </div>
 <button class="choice bg-soft text-accent" type="submit">Выйти</button>

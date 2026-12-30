@@ -10,6 +10,9 @@
     <svg viewBox="0 0 24 24" class="size-5 fill-none stroke-current stroke-2" aria-hidden="true"><use href="#terminal"/></svg>
     Аудит SSH <span id="ssh-audit-count" class="rounded-full bg-soft px-2 py-1 text-xs tabular-nums" aria-live="polite"></span>
    </button>
+   <button id="ssh-alerts-open" class="tile choice text-accent" aria-haspopup="dialog" aria-controls="ssh-alerts" title="Уведомления SSH" aria-label="Уведомления SSH" hidden>
+    <svg viewBox="0 0 24 24" class="size-5 fill-none stroke-current stroke-2" aria-hidden="true"><use href="#ssh-notice-bell"/></svg><span class="ssh-alerts-badge"></span>
+   </button>
    <button id="db-audit-open" class="tile choice text-accent" aria-haspopup="dialog" aria-controls="db-audit" hidden>
     <svg viewBox="0 0 24 24" class="size-5 fill-none stroke-current stroke-2" aria-hidden="true"><use href="#pulse"/></svg>
     Аудит БД <span id="audit-count" class="rounded-full bg-soft px-2 py-1 text-xs tabular-nums" aria-live="polite"></span>
@@ -17,6 +20,35 @@
    <!--manage-->
   </div>
  </div>
+ <svg class="hidden" aria-hidden="true"><symbol id="ssh-notice-bell" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10a7 7 0 1 1 14 0c0 3 1 5 2 7H3c1-2 2-4 2-7m5 10a2.5 2.5 0 0 0 4 0"/></symbol></svg>
+ <section id="ssh-alerts-banner" class="tile p-4 sm:p-5 min-w-0" hidden aria-labelledby="ssh-alerts-heading">
+  <div class="flex flex-wrap gap-3 items-center">
+   <div class="icon"><svg viewBox="0 0 24 24" class="size-5 fill-none stroke-current stroke-2" aria-hidden="true"><use href="#ssh-notice-bell"/></svg></div>
+   <div class="mr-auto">
+    <h2 class="font-semibold" id="ssh-alerts-heading">Запросы SSH</h2>
+    <p id="ssh-alerts-summary" role="status" class="text-sm text-muted"></p>
+   </div>
+   <button id="ssh-alerts-all" class="choice bg-soft text-accent" aria-haspopup="dialog">Все запросы</button>
+  </div>
+  <div class="grid gap-2 mt-3" id="ssh-alerts-preview"></div>
+ </section>
+ <dialog id="ssh-alerts" class="tile m-auto w-[min(94vw,560px)] text-ink backdrop:bg-black/50 p-5 sm:p-6" aria-labelledby="ssh-alerts-title">
+  <header class="flex items-center gap-3">
+   <div class="icon"><svg viewBox="0 0 24 24" class="size-5 fill-none stroke-current stroke-2" aria-hidden="true"><use href="#ssh-notice-bell"/></svg></div>
+   <h2 id="ssh-alerts-title" class="text-lg font-semibold mr-auto">Уведомления SSH</h2>
+   <button id="ssh-alerts-close" class="choice bg-soft text-accent" autofocus>Закрыть</button>
+  </header>
+  <p id="ssh-alerts-state" class="mt-4 text-sm text-muted" role="status"></p>
+  <div class="grid gap-2 mt-3 max-h-[45dvh] overflow-auto" id="ssh-alerts-list"></div>
+  <div class="border-t border-line mt-5 pt-4">
+   <label class="flex gap-3 items-center font-semibold text-sm cursor-pointer">
+    <input id="ssh-alerts-desktop" type="checkbox" class="size-4 accent-accent" autocomplete="off">
+    Системные уведомления на этом устройстве
+   </label>
+   <p class="text-xs text-muted mt-2">Пока «Мои подключения» открыты, браузер может сообщать о запросах даже в фоновой вкладке. На экране устройства будут видны только тип запроса и название «Маяк».</p>
+   <p class="text-xs text-accent font-medium mt-2 empty:hidden" id="ssh-alerts-hint" role="status"></p>
+  </div>
+ </dialog>
  <div class="tile p-3 flex flex-wrap gap-3 justify-between items-center" id="filters" hidden>
   <div id="protocols" class="flex flex-wrap items-center bg-soft rounded-2xl p-1" role="group" aria-label="Протокол">
    <button class="filter" data-filter="" aria-pressed="true">Все</button>
@@ -344,6 +376,9 @@
     <h2 id="ssh-audit-title" class="text-xl font-semibold">Аудит SSH</h2>
     <p id="ssh-audit-mode" class="text-xs text-muted"></p>
    </div>
+   <button id="ssh-alerts-audit" class="choice bg-soft text-accent" aria-haspopup="dialog" aria-controls="ssh-alerts" title="Уведомления SSH" aria-label="Уведомления SSH" hidden>
+    <svg viewBox="0 0 24 24" class="size-5 fill-none stroke-current stroke-2" aria-hidden="true"><use href="#ssh-notice-bell"/></svg><span class="ssh-alerts-badge"></span>
+   </button>
    <button id="ssh-settings-open" class="choice bg-soft text-accent" aria-haspopup="dialog" aria-controls="ssh-settings" hidden>
     <svg viewBox="0 0 24 24" class="size-4 fill-none stroke-current stroke-2" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
     Настройки

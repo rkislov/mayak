@@ -31,14 +31,14 @@ func WithDirectory(overview http.Handler, b *ad.Broker) http.Handler {
 			api.ServeHTTP(w, r)
 			return
 		}
-		if r.URL.Path != "/ssh-settings.js" && r.URL.Path != "/ssh-audit.js" && r.URL.Path != "/db-audit.js" && r.URL.Path != "/connections.js" && r.URL.Path != "/directory.js" && r.URL.Path != "/users.js" && !strings.HasPrefix(r.URL.Path, "/api/") {
+		if r.URL.Path != "/ssh-settings.js" && r.URL.Path != "/ssh-notices.js" && r.URL.Path != "/ssh-audit.js" && r.URL.Path != "/db-audit.js" && r.URL.Path != "/connections.js" && r.URL.Path != "/directory.js" && r.URL.Path != "/users.js" && !strings.HasPrefix(r.URL.Path, "/api/") {
 			overview.ServeHTTP(w, r)
 			return
 		}
 		id, _ := webauth.Current(r)
 		localOnly := r.URL.Path == "/users.js" || strings.HasPrefix(r.URL.Path, "/api/users")
 		domainOnly := r.URL.Path == "/directory.js" || strings.HasPrefix(r.URL.Path, "/api/directory")
-		sshRead := id.SSHAuditor && r.Method == "GET" && (r.URL.Path == "/ssh-audit.js" || r.URL.Path == "/api/ssh-audit" ||
+		sshRead := id.SSHAuditor && r.Method == "GET" && (r.URL.Path == "/ssh-notices.js" || r.URL.Path == "/ssh-audit.js" || r.URL.Path == "/api/ssh-audit" ||
 			strings.HasPrefix(r.URL.Path, "/api/ssh-audit/") && r.URL.Path != "/api/ssh-audit/settings")
 		review := id.SSHAuditor && r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/api/ssh-audit/") && strings.HasSuffix(r.URL.Path, "/review")
 		if (!id.Admin && !sshRead && !review) || (localOnly && !id.Local) || (domainOnly && id.Local) {
@@ -55,7 +55,7 @@ func directoryAPI(b *ad.Broker) http.Handler {
 		m = b.Directory
 	}
 	mux := http.NewServeMux()
-	for _, file := range []string{"directory.js", "portal.js", "connections.js", "users.js", "terminal.js", "database.js", "dbeaver.js", "db-audit.js", "ssh-audit.js", "ssh-settings.js", "ssh-menu.js", "xterm.min.js"} {
+	for _, file := range []string{"directory.js", "portal.js", "connections.js", "users.js", "terminal.js", "database.js", "dbeaver.js", "db-audit.js", "ssh-notices.js", "ssh-audit.js", "ssh-settings.js", "ssh-menu.js", "xterm.min.js"} {
 		mux.Handle("GET /"+file, http.FileServerFS(assets))
 	}
 	write := func(w http.ResponseWriter, data any) {

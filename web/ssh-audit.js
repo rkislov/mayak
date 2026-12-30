@@ -26,7 +26,26 @@
     return (total>=3600 ? Math.floor(total/3600)+':' : '') + two(Math.floor(total/60)%60)+':'+two(total%60);
   };
   let group = 'sessions', summary, selection, checking, disposed = false, nextCheck = 0;
-  let active = new Set();
+  let active = new Set(), requested;
+  const notices = setupSSHNotices({attached:()=>selection?.token ? selection.id : '',openRequest});
+  function openRequest(item) {
+    if (disposed || document.hidden) return;
+    if (item.kind==='approval') {
+      if (selection?.token && selection.id===item.session) {
+        load(selection);
+        el('review').scrollIntoView({block:'nearest'});
+      }
+      return;
+    }
+    // Never dismiss another modal or interrupt an observer to follow a link.
+    if (selection?.token || document.querySelector('dialog[open]:not(#ssh-audit)')) return;
+    if (!root.open) root.showModal();
+    root.querySelector('[data-ssh-audit="sessions"]').click();
+    requested = item.session;
+    checking?.controller.abort();
+    checking = null;
+    refresh();
+  }
 
   function node(tag,text,classes = '') {
     const n = document.createElement(tag);
@@ -132,11 +151,11 @@
     try {
       const data = await request('',check);
       if (checking !== check || disposed || !root.isConnected) return;
+      notices.enable(data.full===true);
       const count = data.alerts?.length || 0;
       open.hidden = false;
-      const waiting = Object.values(data.reviews || {}).filter(value => value === 'waiting' || value === 'pending').length;
-      open.dataset.warning = String(count > 0 || waiting > 0);
-      put('count',waiting ? 'Ожидают · '+waiting : 'Тревоги · '+count);
+      open.dataset.warning = String(count > 0);
+      put('count','Тревоги · '+count);
       if (!root.open) return;
       settings.hidden = data.manage !== true;
       if (settings.hidden) settings.dispatchEvent(new Event('accesslost'));
@@ -162,6 +181,16 @@
       summary.sessions = merge(data.sessions,summary.sessions);
       summary.alerts = data.alerts;
       list();
+      if (requested) {
+        const id = requested;
+        requested = null;
+        const entry = data.sessions?.find(e=>e.session===id);
+        if (entry && data.content[id] && data.reviews[id]==='waiting' && active.has(id)) {
+          select(entry);
+          return;
+        }
+        put('status','Запрос уже принят, завершён или недоступен.');
+      }
       if (s) {
         controls(s);
         if (wasActive && !active.has(s.id)) {
@@ -658,6 +687,7 @@
     } finally { if (s === selection) el('stop').disabled = false; }
   }
   function reset() {
+    requested = null;
     checking?.controller.abort();
     checking = null;
     clear();
@@ -677,6 +707,7 @@
   function dispose() {
     if (disposed) return;
     disposed = true;
+    notices.stop();
     clearInterval(poll);
     if (root.isConnected) close();
     open.hidden = true;

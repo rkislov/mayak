@@ -46,6 +46,7 @@ func TestSSHReviewAdmissionAndDecisions(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	s := &sshSession{visitor: user, id: card.ID, done: ctx.Done(), ctx: ctx, cancel: cancel}
+	changes := b.SSHNoticeChanges()
 	pub, _, ok := s.bind(m)
 	if !ok {
 		t.Fatal("no publication")
@@ -71,6 +72,41 @@ func TestSSHReviewAdmissionAndDecisions(t *testing.T) {
 	reviewer := Visitor{Principal: settingsManager, ObjectID: guid(55)}
 	done := make(chan struct{})
 	other := make(chan struct{})
+	checkSignal := func() {
+		t.Helper()
+		select {
+		case <-changes:
+			changes = b.SSHNoticeChanges()
+		case <-time.After(time.Second):
+			t.Fatal("notification stream was not invalidated")
+		}
+	}
+	inbox := func(login <-chan struct{}, want string) SSHNotice {
+		t.Helper()
+		notices, err := b.SSHNotices(reviewer, true, login)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == "" && len(notices) == 0 {
+			return SSHNotice{}
+		}
+		if len(notices) != 1 || notices[0].Session != id || notices[0].Kind != want ||
+			notices[0].User != user.Principal || notices[0].Server != pub.Name || !notices[0].Expires.After(time.Now()) {
+			t.Fatalf("want %q, got %+v", want, notices)
+		}
+		return notices[0]
+	}
+	checkSignal()
+	waiting := inbox(done, "connection")
+	if waiting != inbox(other, "connection") {
+		t.Fatal("unstable request across browser logins")
+	}
+	if list, err := b.SSHNotices(user, false, done); err != nil || len(list) != 0 {
+		t.Fatal("operator notified of own session", err)
+	}
+	if _, err := b.SSHNotices(Visitor{Principal: settingsViewer}, true, other); !errors.Is(err, ErrHidden) {
+		t.Fatal("unassigned administrator subscribed", err)
+	}
 	prepare := SSHReviewAction{Action: "prepare"}
 	for _, v := range []Visitor{user, {Principal: settingsManager, ObjectID: user.ObjectID}, {Principal: settingsViewer}} {
 		if _, err := b.ReviewSSH(v, true, done, id, prepare); !errors.Is(err, ErrHidden) {
@@ -98,6 +134,8 @@ func TestSSHReviewAdmissionAndDecisions(t *testing.T) {
 	if token == "" {
 		t.Fatal("no attachment token")
 	}
+	checkSignal()
+	inbox(done, "")
 	act(prepare, ErrConflict)
 	select {
 	case <-targets:
@@ -146,6 +184,15 @@ func TestSSHReviewAdmissionAndDecisions(t *testing.T) {
 		return SSHReviewAction{Action: "approve", Request: request, Token: token}
 	}
 	first := ask()
+	checkSignal()
+	notice := inbox(done, "approval")
+	inbox(other, "")
+	data, _ := json.Marshal(notice)
+	for _, hidden := range []string{"id -un", token, proof, first.Request, pub.Target} {
+		if bytes.Contains(data, []byte(hidden)) {
+			t.Fatal("sensitive field in notification")
+		}
+	}
 	if _, err := b.ReviewSSH(reviewer, true, other, id, first); !errors.Is(err, ErrHidden) {
 		t.Fatal("another login accepted", err)
 	}
@@ -155,7 +202,13 @@ func TestSSHReviewAdmissionAndDecisions(t *testing.T) {
 	if d := <-decisions; !d.approved || d.err != nil {
 		t.Fatal("approval", d)
 	}
+	checkSignal()
+	inbox(done, "")
 	second := ask()
+	checkSignal()
+	if next := inbox(done, "approval"); next.ID == notice.ID {
+		t.Fatal("new approval reused an old notification")
+	}
 	act(first, ErrConflict)
 	second.Action = "reject"
 	act(second, nil)
@@ -164,6 +217,9 @@ func TestSSHReviewAdmissionAndDecisions(t *testing.T) {
 	}
 	ask()
 	close(done)
+	if _, err := b.SSHNotices(reviewer, true, done); !errors.Is(err, ErrHidden) {
+		t.Fatal("revoked subscriber", err)
+	}
 	select {
 	case <-ctx.Done():
 	case <-time.After(2 * time.Second):
@@ -282,5 +338,49 @@ func TestSSHReviewRevocationDuringOperation(t *testing.T) {
 				t.Fatal("missing outcome alert", err)
 			}
 		})
+	}
+}
+
+func TestSSHNoticeGroupScopeAndExpiry(t *testing.T) {
+	b, auditor, _, edit := commandSessionFixture(t)
+	m := b.Directory
+	server := &edit.Servers[0]
+	server.RequireObserver = true
+	server.Groups = []string{guid(2)}
+	if _, err := b.SaveSSHConfiguration(t.Context(), settingsManager, edit); err != nil {
+		t.Fatal(err)
+	}
+	login := make(chan struct{})
+	now := time.Now()
+	b.sshActive = map[string]*sshSession{}
+	add := func(id, target string, until time.Time) *sshSession {
+		s := &sshSession{ctx: t.Context(), visitor: Visitor{Principal: "local:tester", Local: true}, target: target,
+			rec:    &sshRecording{base: dbaudit.Event{Session: id, User: "local:tester", Database: "test"}},
+			review: &sshReview{until: until}}
+		b.sshActive[id] = s
+		return s
+	}
+	add("other", "unassigned.example:22", now.Add(time.Minute))
+	add("expired", server.Target, now.Add(-time.Second))
+	add("later", server.Target, now.Add(time.Minute))
+	first := add("first", server.Target, now.Add(30*time.Second))
+	notices, err := b.SSHNotices(auditor, false, login)
+	if err != nil || len(notices) != 2 || notices[0].Session != "first" || notices[1].Session != "later" {
+		t.Fatal("wrong scopes or order", notices, err)
+	}
+	first.review.done = login
+	first.review.live = true
+	first.review.reviewer = auditor
+	first.review.pending = &sshApproval{SSHApprovalView: SSHApprovalView{ID: "expired", Command: "id -u", Expires: now.Add(-time.Second)}}
+	notices, err = b.SSHNotices(auditor, false, login)
+	if err != nil || len(notices) != 1 || notices[0].Session != "later" {
+		t.Fatal("expired decision reappeared", notices, err)
+	}
+	m.fetch = sshDirectoryFixture(alice(dn(3)))
+	if err = m.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = b.SSHNotices(auditor, false, login); !errors.Is(err, ErrHidden) {
+		t.Fatal("membership removal left subscriber active", err)
 	}
 }

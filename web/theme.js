@@ -1,6 +1,6 @@
 const localTheme = location.protocol === 'file:' || document.body.hasAttribute('data-local-theme');
 const principal = document.querySelector('#principal');
-const themeKey = principal ? 'mayak.theme.' + principal.dataset.profile : 'mayak.theme';
+const themeKey = principal ? 'mayak.theme.' + principal.dataset.account : 'mayak.theme';
 const themes = document.querySelectorAll('input[name="theme"]');
 const statusLine = document.querySelector('#theme-status');
 let pending = Promise.resolve();
