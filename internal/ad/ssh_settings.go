@@ -85,7 +85,7 @@ func (m *Manager) restoreSSHSettings(data []byte) error {
 	}
 	defer clear(raw)
 	var cfg sshSettings
-	if json.Unmarshal(raw, &cfg) != nil || cfg.Revision == "" || (cfg.Version != 0 && cfg.Version != 2 && cfg.Version != 3 && cfg.Version != 4 && cfg.Version != 5) {
+	if json.Unmarshal(raw, &cfg) != nil || cfg.Revision == "" || (cfg.Version != 0 && cfg.Version != 2 && cfg.Version != 3 && cfg.Version != 4 && cfg.Version != 5 && cfg.Version != 6) {
 		return bad
 	}
 	// A legacy snapshot granted access to all its destinations. Migrate
@@ -113,7 +113,7 @@ func (m *Manager) restoreSSHSettings(data []byte) error {
 			s.Approval = []string{}
 			s.RequireObserver = false
 		}
-		if s.Approval == nil || s.RequireObserver && !cfg.Enabled {
+		if s.Approval == nil || s.NeedsReview() && !cfg.Enabled || cfg.Version < 6 && s.ChatApproval {
 			return bad
 		}
 		if !s.Catalog.Covers(s.Allow) {
@@ -319,7 +319,7 @@ func validateSSHSettings(e SSHSettingsEdit, view SSHSettingsView, ids map[string
 	if view.Required && !*e.Enabled {
 		return nil, errors.New("обязательная запись задана в каталоге сервера")
 	}
-	cfg := &sshSettings{Version: 5, Revision: rand.Text(), Enabled: *e.Enabled, LocalIDs: map[string]string{}, Servers: []SSHServerPolicy{}}
+	cfg := &sshSettings{Version: 6, Revision: rand.Text(), Enabled: *e.Enabled, LocalIDs: map[string]string{}, Servers: []SSHServerPolicy{}}
 	groups := map[string]bool{}
 	for _, g := range view.Groups {
 		groups[g.ID] = true
@@ -364,11 +364,11 @@ func validateSSHSettings(e SSHSettingsEdit, view SSHSettingsView, ids map[string
 		if s.Mode == "" || s.Allow == nil || s.Deny == nil || s.Alert == nil {
 			return nil, errors.New("для каждого узла нужны режим и три списка правил")
 		}
-		if s.RequireObserver && !cfg.Enabled {
-			return nil, errors.New("для обязательного наблюдения включите запись")
+		if s.NeedsReview() && !cfg.Enabled {
+			return nil, errors.New("для согласования или обязательного наблюдения включите запись")
 		}
-		if len(s.Approval) > 0 && (!s.RequireObserver || s.Mode != "controlled") {
-			return nil, errors.New("для согласования операций включите строгий режим и обязательное наблюдение")
+		if len(s.Approval) > 0 && (!s.NeedsReview() || s.Mode != "controlled") {
+			return nil, errors.New("для согласования операций включите строгий режим и выберите способ согласования подключения")
 		}
 		if !cfg.Enabled && (s.Mode != "interactive" || len(s.Alert) > 0) {
 			return nil, errors.New("для строгого режима и оповещений включите запись")
@@ -449,7 +449,7 @@ func (b *Broker) SaveSSHConfiguration(ctx context.Context, admin string, edit SS
 	for _, s := range supervised {
 		g := s.review
 		g.mu.Lock()
-		if g.done != nil {
+		if g.claimed() {
 			s.presentLocked(m)
 		}
 		g.mu.Unlock()

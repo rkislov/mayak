@@ -182,12 +182,16 @@ func (b *Broker) sshTarget(s *sshSession, p publication, d destination, cols, ro
 	if err := s.recordSSH(open); err != nil {
 		return sshgate.Target{}, err
 	}
-	if policy.RequireObserver {
+	if policy.NeedsReview() {
 		if !s.rec.full {
 			return sshgate.Target{}, ErrSSHAudit
 		}
-		s.review = &sshReview{notices: &b.sshNotices, ready: make(chan struct{}), until: s.rec.start.Add(observerWait)}
-		if err := s.observeEvent("waiting", "Ожидание независимого аудитора", false); err != nil {
+		s.review = &sshReview{chat: policy.ChatApproval, notices: &b.sshNotices, ready: make(chan struct{}), until: s.rec.start.Add(observerWait)}
+		waiting := "Ожидание независимого аудитора"
+		if policy.ChatApproval {
+			waiting = "Ожидание согласования в Telegram или Mattermost"
+		}
+		if err := s.observeEvent("waiting", waiting, false); err != nil {
 			return sshgate.Target{}, err
 		}
 	}
@@ -369,16 +373,17 @@ func (b *Broker) finishSSH(s *sshSession, err error) {
 }
 
 type SSHAuditSummary struct {
-	Reviews  map[string]string `json:"reviews"`
-	Access   string            `json:"access"`
-	Content  map[string]bool   `json:"content"`
-	Manage   bool              `json:"manage"`
-	CanStop  bool              `json:"canStop"`
-	Next     string            `json:"next,omitempty"`
-	Sessions []dbaudit.Event   `json:"sessions"`
-	Alerts   []dbaudit.Event   `json:"alerts"`
-	Active   []string          `json:"active"`
-	Full     bool              `json:"full"`
+	ChatRequests map[string]string `json:"chatRequests,omitempty"`
+	Reviews      map[string]string `json:"reviews"`
+	Access       string            `json:"access"`
+	Content      map[string]bool   `json:"content"`
+	Manage       bool              `json:"manage"`
+	CanStop      bool              `json:"canStop"`
+	Next         string            `json:"next,omitempty"`
+	Sessions     []dbaudit.Event   `json:"sessions"`
+	Alerts       []dbaudit.Event   `json:"alerts"`
+	Active       []string          `json:"active"`
+	Full         bool              `json:"full"`
 }
 
 func (b *Broker) SSHAuditPage(v Visitor, admin bool, before string) (SSHAuditSummary, error) {
@@ -454,6 +459,16 @@ func (b *Broker) SSHAuditPage(v Visitor, admin bool, before string) (SSHAuditSum
 		b.mu.Unlock()
 		for id, s := range reviews {
 			out.Reviews[id] = s.reviewState(v)
+			if g := s.review; g.chat {
+				g.mu.Lock()
+				if g.lead(v) && !g.ended && g.pending != nil && time.Now().Before(g.pending.Expires) {
+					if out.ChatRequests == nil {
+						out.ChatRequests = map[string]string{}
+					}
+					out.ChatRequests[id] = "Команда · " + g.pending.Command + " · Ответьте в личном чате до " + g.pending.Expires.UTC().Format("15:04:05 UTC")
+				}
+				g.mu.Unlock()
+			}
 		}
 	}
 	if m.sshRights(v, admin).version() != out.Access {

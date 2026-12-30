@@ -30,7 +30,7 @@ func main() {
 	auth.Flags(flag.CommandLine, false)
 	flag.Parse()
 	if *version {
-		fmt.Println("Маяк 0.3.5")
+		fmt.Println("Маяк 0.3.6")
 		return
 	}
 	if flag.NArg() != 0 || *port < 1 || *port > 65535 {
@@ -61,6 +61,7 @@ func main() {
 		log.Fatal(err)
 	}
 	srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}}
+	var chatBroker *ad.Broker
 	if auth.Directory != "" {
 		_, realm, _ := strings.Cut(auth.SPN, "@")
 		manager, err := ad.OpenManager(auth.Directory, realm)
@@ -79,6 +80,7 @@ func main() {
 		}
 		sso.Directory = manager
 		broker := &ad.Broker{Directory: manager, DomainAdmins: strings.Split(auth.Admins, ","), TLS: ad.WebTLS{Cert: *cert, Key: *key, SPN: auth.SPN, Keytab: auth.Keytab}}
+		chatBroker = broker
 		defer broker.Close()
 		broker.StartSSHDelivery(ctx)
 		if err := broker.StartSSHMenu(ctx); err != nil {
@@ -88,6 +90,9 @@ func main() {
 		srv.Handler = web.WithDirectory(srv.Handler, broker)
 	}
 	srv.Handler = sso.Protect(srv.Handler)
+	if chatBroker != nil {
+		srv.Handler = web.WithMattermostActions(srv.Handler, chatBroker)
+	}
 	log.Printf("Маяк https://%s/ · Kerberos %t, локальный вход %t", sso.Host, auth.SPN != "", sso.Local != nil)
 	if err := srv.ListenAndServeTLS("", ""); err != http.ErrServerClosed {
 		log.Fatal(err)

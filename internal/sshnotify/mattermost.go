@@ -77,7 +77,7 @@ func (m *mattermostClient) call(ctx context.Context, path string, payload, out a
 	return Result{Accepted: (res.StatusCode == 200 || res.StatusCode == 201) && json.NewDecoder(io.LimitReader(res.Body, 128<<10)).Decode(out) == nil}
 }
 
-func (m *mattermostClient) send(ctx context.Context, address, text string) Result {
+func (m *mattermostClient) send(ctx context.Context, address, text string, card *Card) Result {
 	var bot, recipient mmUser
 	if r := m.call(ctx, "/users/me", nil, &bot); !r.Accepted {
 		return r
@@ -105,12 +105,21 @@ func (m *mattermostClient) send(ctx context.Context, address, text string) Resul
 		return Result{}
 	}
 	var post struct{ ID string }
-	r := m.call(ctx, "/posts", map[string]string{"channel_id": channel.ID, "message": text}, &post)
+	payload := map[string]any{"channel_id": channel.ID, "message": text}
+	if card != nil {
+		title, _, _ := strings.Cut(card.Text, "\n")
+		payload["message"] = "**" + title + "**"
+		payload["props"] = card.props()
+	}
+	r := m.call(ctx, "/posts", payload, &post)
 	if !r.Accepted {
 		return r
 	}
 	if !mmID.MatchString(post.ID) {
 		return Result{}
+	}
+	if card != nil {
+		return Result{Accepted: true, ChatID: channel.ID, MessageID: post.ID}
 	}
 	return Result{Accepted: true, Pinned: "id:" + recipient.ID}
 }

@@ -85,7 +85,7 @@ func TestSSHAuditEditorAndObserver(t *testing.T) {
 	change.Servers[1].CommandRules = []ad.SSHCommandRule{
 		{Kind: "local", Subject: "local:admin", Allow: []string{"id"}, Deny: []string{"uname"}},
 	}
-	for _, key := range []string{"commandRules", "requireCommandRule", "catalog", "requireObserver", "approval"} {
+	for _, key := range []string{"commandRules", "requireCommandRule", "catalog", "requireObserver", "chatApproval", "approval"} {
 		raw, _ := json.Marshal(change)
 		var incomplete map[string]any
 		if err := json.Unmarshal(raw, &incomplete); err != nil {

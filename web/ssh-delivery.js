@@ -58,6 +58,11 @@
       (current?.hasSecret ? 'При смене сервера или учётной записи введите секрет заново.' : 'Секрет будет храниться в зашифрованном виде.');
     field('recipient').placeholder = channels[channel][1];
     el('recipient').textContent = channels[channel][2]+' Тест не сохраняет изменения.';
+    el('voting').hidden = channel==='email';
+    field('buttons').checked = current?.buttons===true;
+    el('voting-help').textContent = 'Для серверов с согласованием без эфира. В чат уйдут оператор, сервер и учётная запись, ведущему также команда с параметрами. ' +
+      (channel==='telegram' ? 'Нужен отдельный бот без вебхука. «Маяк» будет получать события через getUpdates.' :
+      'Разрешите Mattermost отправлять HTTPS-запросы на /hooks/ssh/mattermost по адресу портала.');
     el('remove').hidden = !current;
     removePrompt(false);
     form.hidden = dirty = false;
@@ -92,6 +97,7 @@
       body = {channel,revision:view.revision,portal:remove ? view.portal : value('portal'),enabled:!remove};
       if (!remove) {
         body.secret = field('secret').value;
+        body.buttons = channel!=='email' && field('buttons').checked;
         if (channel==='email') Object.assign(body,{address:value('smtp'),mode:value('mode'),from:value('from'),username:value('username')});
         if (channel==='telegram') body.bot = value('bot').replace(/^@/,'');
         if (channel==='mattermost') body.address = value('mattermost');

@@ -570,6 +570,13 @@
        <input class="ad-field" name="secret" type="password" maxlength="4096" autocomplete="new-password">
       </label>
       <p class="text-xs text-muted col-span-full" id="ssh-routes-hint"></p>
+      <div id="ssh-routes-voting" class="col-span-full rounded-xl bg-soft text-accent p-3" hidden>
+       <label class="!flex items-center gap-2 cursor-pointer">
+        <input type="checkbox" name="buttons" autocomplete="off" class="size-4 accent-accent shrink-0">
+        <span class="text-sm font-semibold">Кнопки согласования SSH</span>
+       </label>
+       <p id="ssh-routes-voting-help" class="mt-1 text-xs break-words"></p>
+      </div>
      </section>
      <section class="tile p-4 sm:p-5 min-w-0 grid gap-2">
       <h3 class="font-semibold text-sm">Тестовое уведомление</h3>
@@ -645,6 +652,13 @@
       <span class="min-w-0">
        <span class="block text-sm font-semibold">Обязательное присутствие аудитора</span>
        <span class="block text-xs mt-1">Подключение ждёт до двух минут. Назначенный аудитор подтверждает вход кодом TOTP и остаётся в эфире. При потере связи сеанс завершится.</span>
+      </span>
+     </label>
+     <label class="ssh-setting-option">
+      <input id="ssh-settings-chat" type="checkbox" autocomplete="off">
+      <span class="min-w-0">
+       <span class="block text-sm font-semibold">Согласование в мессенджере без эфира</span>
+       <span class="block text-xs mt-1">Вместо TOTP и обязательного эфира аудитор принимает решение в личном чате. Первое «Да» назначает его ведущим. Включите кнопки в каналах уведомлений и подтвердите контакты. Без ответа за две минуты вход закрыт.</span>
       </span>
      </label>
      <fieldset id="ssh-settings-approval-box" class="min-w-0" hidden>

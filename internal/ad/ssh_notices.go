@@ -12,6 +12,7 @@ import (
 // A notification is only a link to a live review. Neither the approval
 // request ID nor the command, host address or attachment credentials belong here.
 type SSHNotice struct {
+	Chat    bool      `json:"chat,omitempty"`
 	ID      string    `json:"id"`
 	Session string    `json:"session"`
 	Kind    string    `json:"kind"`
@@ -55,16 +56,17 @@ func (s *sshSession) notice(v Visitor, done <-chan struct{}, external bool) (SSH
 	defer g.mu.Unlock()
 	var n SSHNotice
 	now := time.Now()
-	if g.ended || s.ctx.Err() != nil || !now.Before(g.until) || !s.independent(v) {
+	if g.ended || s.ctx.Err() != nil || (!(g.chat && g.live) && !now.Before(g.until)) || !s.independent(v) {
 		return n, false
 	}
+	n.Chat = g.chat
 	switch {
-	case g.done == nil:
+	case !g.claimed():
 		n.Kind, n.Expires = "connection", g.until
 		n.ID = cardID("ssh-wait/" + s.rec.base.Session)
 	// Additional auditors receive an advisory message only. The live
 	// inbox and the decision endpoint remain bound to the exact login.
-	case g.live && !reviewExpired(g.done) && (external || g.reviewer == v && g.done == done) && g.pending != nil && now.Before(g.pending.Expires):
+	case g.live && (g.chat || !reviewExpired(g.done)) && (external || g.chat && g.lead(v) || g.reviewer == v && g.done == done) && g.pending != nil && now.Before(g.pending.Expires):
 		n.Kind, n.Expires = "approval", g.pending.Expires
 		n.ID = cardID("ssh-approval/" + g.pending.ID)
 	default:

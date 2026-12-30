@@ -21,6 +21,7 @@ func decodeSSHSettings(w http.ResponseWriter, r *http.Request) (ad.SSHSettingsEd
 			ad.SSHServerPolicy
 			Required *bool `json:"requireCommandRule"`
 			Observer *bool `json:"requireObserver"`
+			Chat     *bool `json:"chatApproval"`
 		} `json:"servers"`
 	}
 	if !decode(w, r, &body) {
@@ -31,11 +32,12 @@ func decodeSSHSettings(w http.ResponseWriter, r *http.Request) (ad.SSHSettingsEd
 		edit.Servers = make([]ad.SSHServerPolicy, len(body.Servers))
 	}
 	for i, s := range body.Servers {
-		if s.Observer == nil || s.Approval == nil || s.Required == nil || s.CommandRules == nil || !s.Catalog.Covers(s.Allow) {
+		if s.Chat == nil || s.Observer == nil || s.Approval == nil || s.Required == nil || s.CommandRules == nil || !s.Catalog.Covers(s.Allow) {
 			http.Error(w, "Обновите страницу и передайте настройки команд для каждого сервера.", http.StatusUnprocessableEntity)
 			return ad.SSHSettingsEdit{}, false
 		}
 		s.RequireCommandRule = *s.Required
+		s.ChatApproval = *s.Chat
 		s.RequireObserver = *s.Observer
 		edit.Servers[i] = s.SSHServerPolicy
 	}

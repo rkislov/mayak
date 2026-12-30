@@ -14,6 +14,7 @@ import (
 )
 
 type Policy struct {
+	ChatApproval    bool              `json:"chatApproval"`
 	RequireObserver bool              `json:"requireObserver"`
 	Approval        []string          `json:"approval"`
 	Catalog         operation.Catalog `json:"catalog"`
@@ -25,7 +26,11 @@ type Policy struct {
 
 var commandName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,63}$`)
 
+func (p Policy) NeedsReview() bool { return p.RequireObserver || p.ChatApproval }
 func (p Policy) Validate() error {
+	if p.RequireObserver && p.ChatApproval {
+		return errors.New("ssh: choose one admission policy")
+	}
 	switch p.Mode {
 	case "", "interactive":
 		if len(p.Allow)+len(p.Deny)+len(p.Catalog)+len(p.Approval) != 0 {
@@ -33,8 +38,8 @@ func (p Policy) Validate() error {
 		}
 	case "controlled":
 		for _, name := range p.Approval {
-			if !p.RequireObserver || !slices.Contains(p.Allow, name) || slices.Contains(p.Deny, name) {
-				return errors.New("ssh: approval requires observation and a permitted operation")
+			if !p.NeedsReview() || !slices.Contains(p.Allow, name) || slices.Contains(p.Deny, name) {
+				return errors.New("ssh: approval requires review and a permitted operation")
 			}
 		}
 		if err := p.Catalog.Validate(); err != nil {

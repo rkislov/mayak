@@ -42,12 +42,14 @@ type sshChallenge struct {
 	sent     bool
 }
 type sshDelivery struct {
-	sender   sshSender
-	profile  deliveryProfile
-	mu       sync.Mutex
-	contacts map[string]sshContact
-	pending  map[string]*sshChallenge
-	limits   map[string]time.Time
+	actions    map[string]*chatAction
+	generation map[string]uint64
+	sender     sshSender
+	profile    deliveryProfile
+	mu         sync.Mutex
+	contacts   map[string]sshContact
+	pending    map[string]*sshChallenge
+	limits     map[string]time.Time
 }
 type SSHContactEdit struct {
 	Action   string `json:"action"`

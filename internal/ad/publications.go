@@ -426,6 +426,7 @@ type Visitor struct {
 }
 type Card struct {
 	SSHVersion      string `json:"ssh_version,omitempty"`
+	ChatApproval    bool   `json:"chatApproval,omitempty"`
 	RequireObserver bool   `json:"requireObserver,omitempty"`
 	Recording       bool   `json:"recording,omitempty"`
 	Controlled      bool   `json:"controlled,omitempty"`
@@ -505,6 +506,7 @@ func (m *Manager) Cards(v Visitor) ([]Card, string) {
 			visitor.ObjectID = g.ID
 			binding := m.sshBindingLocked(dst, visitor)
 			card.Recording = binding.recording
+			card.ChatApproval = binding.policy.ChatApproval
 			card.RequireObserver = binding.policy.RequireObserver
 			card.Controlled = binding.policy.Mode == "controlled"
 			if binding.recording {

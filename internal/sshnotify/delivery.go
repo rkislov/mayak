@@ -49,12 +49,14 @@ type SMTPConfig struct {
 	CA           string `json:"ca,omitempty"`
 }
 type TelegramConfig struct {
+	Buttons   bool   `json:"buttons,omitempty"`
 	TokenFile string `json:"token_file"`
 	Bot       string `json:"bot"`
 	API       string `json:"api_url,omitempty"`
 	CA        string `json:"ca,omitempty"`
 }
 type MattermostConfig struct {
+	Buttons   bool   `json:"buttons,omitempty"`
 	URL       string `json:"url"`
 	TokenFile string `json:"token_file,omitempty"`
 	CA        string `json:"ca,omitempty"`
@@ -187,7 +189,7 @@ func NewWithSecrets(cfg Config, values Secrets) (*Client, error) {
 		if err != nil {
 			return nil, err
 		}
-		c.api = strings.TrimSuffix(api, "/") + "/bot" + token + "/sendMessage"
+		c.api = strings.TrimSuffix(api, "/") + "/bot" + token + "/"
 		c.http = hc
 	}
 	if m := cfg.Mattermost; m != nil {
@@ -207,9 +209,10 @@ func NewWithSecrets(cfg Config, values Secrets) (*Client, error) {
 // No raw transport error can escape. HTTP errors can contain the bot token,
 // SMTP replies can contain the address. Retry only transient failures.
 type Result struct {
-	Accepted   bool
-	Pinned     string // stable direct-message recipient returned during verification
-	RetryAfter time.Duration
+	MessageID, ChatID string
+	Accepted          bool
+	Pinned            string // stable direct-message recipient returned during verification
+	RetryAfter        time.Duration
 }
 
 func (c *Client) Send(ctx context.Context, channel, address, body string) Result {
@@ -222,17 +225,21 @@ func (c *Client) Send(ctx context.Context, channel, address, body string) Result
 	case channel == Email && c.smtp != nil:
 		return c.sendMail(ctx, address, body)
 	case channel == Mattermost && c.mm != nil:
-		return c.mm.send(ctx, address, body)
+		return c.mm.send(ctx, address, body, nil)
 	case channel == Telegram && c.http != nil:
-		return c.sendTelegram(ctx, address, body)
+		return c.sendTelegram(ctx, address, body, nil)
 	}
 	return Result{}
 }
 
-func (c *Client) sendTelegram(ctx context.Context, address, body string) Result {
+func (c *Client) sendTelegram(ctx context.Context, address, body string, card *Card) Result {
 	id, _ := strconv.ParseInt(address, 10, 64)
-	data, _ := json.Marshal(map[string]any{"chat_id": id, "text": body, "protect_content": true, "link_preview_options": map[string]bool{"is_disabled": true}})
-	req, err := http.NewRequestWithContext(ctx, "POST", c.api, bytes.NewReader(data))
+	payload := map[string]any{"chat_id": id, "text": body, "protect_content": true, "link_preview_options": map[string]bool{"is_disabled": true}}
+	if card != nil {
+		payload["reply_markup"] = card.keyboard()
+	}
+	data, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, "POST", c.api+"sendMessage", bytes.NewReader(data))
 	if err != nil {
 		return Result{}
 	}
@@ -247,8 +254,9 @@ func (c *Client) sendTelegram(ctx context.Context, address, body string) Result 
 	}
 	defer r.Body.Close()
 	var reply struct {
-		OK         bool `json:"ok"`
-		Code       int  `json:"error_code"`
+		Result     telegramMessage `json:"result"`
+		OK         bool            `json:"ok"`
+		Code       int             `json:"error_code"`
 		Parameters struct {
 			Delay int `json:"retry_after"`
 		} `json:"parameters"`
@@ -264,7 +272,17 @@ func (c *Client) sendTelegram(ctx context.Context, address, body string) Result 
 	if r.StatusCode >= 500 {
 		return Result{RetryAfter: time.Second}
 	}
-	return Result{Accepted: err == nil && r.StatusCode == 200 && reply.OK}
+	if err != nil || r.StatusCode != 200 || !reply.OK {
+		return Result{}
+	}
+	if card == nil {
+		return Result{Accepted: true}
+	}
+	m := reply.Result
+	if m.ID <= 0 || m.Chat.ID != id || m.Chat.Type != "private" {
+		return Result{}
+	}
+	return Result{Accepted: true, ChatID: address, MessageID: strconv.FormatInt(m.ID, 10)}
 }
 
 func smtpFailure(err error) Result {

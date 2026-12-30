@@ -88,7 +88,7 @@
     for (const e of items || []) {
       const running = active.has(e.session);
       const title = join([group === 'alerts' && (e.rule || 'Тревога'),e.user,target(e)]);
-      const state = administrative(e) ? action(e) : running ? ({waiting:'Ждёт аудитора',observing:'Под наблюдением',pending:'Ждёт согласования'})[summary.reviews?.[e.session]] || 'Активен' :
+      const state = administrative(e) ? action(e) : running ? ({'chat-waiting':'Ждёт решения в чате','chat-pending':'Операция на согласовании','chat-approved':'Вход согласован',waiting:'Ждёт аудитора',observing:'Под наблюдением',pending:'Ждёт согласования'})[summary.reviews?.[e.session]] || 'Активен' :
         group === 'sessions' && incomplete(e) ? 'Запись прервана' : 'Завершён';
       const metadata = !administrative(e) && !summary.content[e.session];
       const caption = join([state,metadata && 'Только события',clients[e.client],e.source,stamp(e)]);
@@ -174,6 +174,7 @@
       Object.assign(summary.content,data.content);
       summary.canStop = data.canStop !== false;
       summary.reviews = data.reviews || {};
+      summary.requests = data.chatRequests || {};
       if (!summary.canStop && !selection?.token) confirm.close();
       if (!summary.paged && !summary.next) summary.next = data.next;
       summary.sessions = merge(data.sessions,summary.sessions);
@@ -183,7 +184,7 @@
         const {session:id,kind} = requested;
         requested = null;
         const entry = data.sessions?.find(e=>e.session===id);
-        if (entry && data.content[id] && (kind==='approval' || data.reviews[id]==='waiting') && active.has(id)) {
+        if (entry && data.content[id] && (kind==='approval' || ['waiting','chat-waiting'].includes(data.reviews[id])) && active.has(id)) {
           select(entry);
           return;
         }
@@ -565,10 +566,13 @@
       return;
     }
     const waiting = state === 'waiting' && !attached;
+    const chat = state.startsWith('chat-');
     if (!waiting && !el('mfa').hidden) resetFactor();
-    put('review-title',attached ? 'Вы наблюдаете за сеансом' : waiting ? 'Требуется независимый аудитор' :
+    put('review-title',chat ? (state==='chat-approved'?'Подключение согласовано':'Согласование в мессенджере') : attached ? 'Вы наблюдаете за сеансом' : waiting ? 'Требуется независимый аудитор' :
       state === 'self' ? 'Это ваш сеанс' : 'Аудитор уже присоединился');
-    put('review-note',attached ? 'Оставайтесь в эфире. При уходе со страницы или потере связи сеанс завершится.' :
+    put('review-note',chat ? (summary.requests?.[s.id] || (state==='chat-waiting' ?
+      'Подтвердите или отклоните вход в личном чате с ботом. Просмотр запроса не продлевает срок.' :
+      'Без обязательного эфира. Операции согласовывает ведущий аудитор в личном чате.')) : attached ? 'Оставайтесь в эфире. При уходе со страницы или потере связи сеанс завершится.' :
       state === 'self' ? 'Нельзя наблюдать за собственным сеансом в роли аудитора.' :
       waiting ? 'Подключение к серверу ждёт подтверждения. Для начала откройте эфир и введите код TOTP.' :
       'Согласовать запуск может только принявший сеанс аудитор.');

@@ -27,6 +27,7 @@ type DeliveryView struct {
 }
 
 type DeliveryChannel struct {
+	Buttons   bool   `json:"buttons,omitempty"`
 	Address   string `json:"address,omitempty"`
 	Mode      string `json:"mode,omitempty"`
 	From      string `json:"from,omitempty"`
@@ -38,6 +39,7 @@ type DeliveryChannel struct {
 // Edits affect only one channel plus the shared portal URL. A missing switch
 // cannot silently disable delivery. A test uses a draft without persisting it.
 type DeliveryEdit struct {
+	Buttons   bool   `json:"buttons"`
 	Revision  string `json:"revision"`
 	Portal    string `json:"portal"`
 	Channel   string `json:"channel"`
@@ -66,10 +68,10 @@ func (p deliveryProfile) view() DeliveryView {
 		v.Channels[sshnotify.Email] = DeliveryChannel{Address: s.Address, Mode: mode, From: s.From, Username: s.Username, HasSecret: s.Username != ""}
 	}
 	if t := p.Config.Telegram; t != nil {
-		v.Channels[sshnotify.Telegram] = DeliveryChannel{Bot: t.Bot, HasSecret: true}
+		v.Channels[sshnotify.Telegram] = DeliveryChannel{Bot: t.Bot, HasSecret: true, Buttons: t.Buttons}
 	}
 	if m := p.Config.Mattermost; m != nil {
-		v.Channels[sshnotify.Mattermost] = DeliveryChannel{Address: m.URL, HasSecret: true}
+		v.Channels[sshnotify.Mattermost] = DeliveryChannel{Address: m.URL, HasSecret: true, Buttons: m.Buttons}
 	}
 	return v
 }
@@ -100,6 +102,9 @@ func (p deliveryProfile) edit(e DeliveryEdit, seed *sshnotify.Config) (deliveryP
 	p.Config.PortalURL = strings.TrimSuffix(e.Portal, "/")
 	switch e.Channel {
 	case sshnotify.Email:
+		if e.Buttons {
+			return p, ErrDeliverySettings
+		}
 		old := p.Config.SMTP
 		p.Config.SMTP = nil
 		if !*e.Enabled {
@@ -130,7 +135,7 @@ func (p deliveryProfile) edit(e DeliveryEdit, seed *sshnotify.Config) (deliveryP
 			p.Secrets.Telegram = ""
 			break
 		}
-		t := &sshnotify.TelegramConfig{Bot: e.Bot}
+		t := &sshnotify.TelegramConfig{Bot: e.Bot, Buttons: e.Buttons}
 		if seed.Telegram != nil {
 			t.CA, t.API = seed.Telegram.CA, seed.Telegram.API
 		}
@@ -149,7 +154,7 @@ func (p deliveryProfile) edit(e DeliveryEdit, seed *sshnotify.Config) (deliveryP
 			p.Secrets.Mattermost = ""
 			break
 		}
-		m := &sshnotify.MattermostConfig{URL: strings.TrimSuffix(e.Address, "/")}
+		m := &sshnotify.MattermostConfig{URL: strings.TrimSuffix(e.Address, "/"), Buttons: e.Buttons}
 		if seed.Mattermost != nil {
 			m.CA = seed.Mattermost.CA
 		}
@@ -229,6 +234,7 @@ func (b *Broker) EditDeliverySettings(ctx context.Context, actor string, done <-
 		return empty, ErrDelivery
 	}
 	d.profile, d.sender = next, sender
+	d.resetActions(e.Channel)
 	// Verification codes issued through the previous route are no longer valid.
 	for k, a := range d.pending {
 		if a.contact.Channel == e.Channel {

@@ -22,6 +22,7 @@ var ErrSSHReview = errors.New("ожидание аудитора заверше�
 // All fields except ready are protected by mu. Neither the broker lock
 // nor a journal lock may be held while waiting for an auditor or decision.
 type sshReview struct {
+	chat         bool // Independent approval, without an observer lease or a browser login.
 	notices      *sshNoticeSignal
 	mu           sync.Mutex
 	ready        chan struct{}
@@ -57,6 +58,10 @@ type SSHReviewResult struct {
 	Pending *SSHApprovalView `json:"pending,omitempty"`
 }
 
+func (g *sshReview) claimed() bool { return g.done != nil || g.chat && g.live }
+func (g *sshReview) lead(v Visitor) bool {
+	return g.reviewer.Principal == v.Principal && g.reviewer.ObjectID != "" && g.reviewer.ObjectID == v.ObjectID && g.reviewer.Local == v.Local
+}
 func (s *sshSession) independent(v Visitor) bool {
 	return v.Principal != "" && !strings.EqualFold(v.Principal, s.visitor.Principal) &&
 		(v.ObjectID == "" || v.ObjectID != s.visitor.ObjectID)
@@ -86,6 +91,12 @@ func (s *sshSession) reviewState(v Visitor) string {
 		return ""
 	case !s.independent(v):
 		return "self"
+	case g.chat && !g.live:
+		return "chat-waiting"
+	case g.chat && g.pending != nil:
+		return "chat-pending"
+	case g.chat:
+		return "chat-approved"
 	case g.done == nil:
 		return "waiting"
 	case g.pending != nil && g.reviewer == v:
@@ -131,7 +142,7 @@ func (s *sshSession) monitorReviewer(m *Manager) {
 		case <-tick.C:
 		}
 		g.mu.Lock()
-		stop := g.ended || (g.done != nil && !s.presentLocked(m))
+		stop := g.ended || (g.claimed() && !s.presentLocked(m))
 		g.mu.Unlock()
 		if stop {
 			return
@@ -153,8 +164,15 @@ func (s *sshSession) loseLocked(status, message string) {
 }
 func (s *sshSession) presentLocked(m *Manager) bool {
 	g := s.review
-	if g.ended || s.ctx.Err() != nil || g.done == nil {
+	if g.ended || s.ctx.Err() != nil || !g.claimed() {
 		return false
+	}
+	if g.chat {
+		if !s.independent(g.reviewer) || !m.offlineRights(g.reviewer, g.admin)[dbaudit.SSHScopeID(s.target)] {
+			s.loseLocked("lost", "Отозвано право согласования · "+g.reviewer.Principal)
+			return false
+		}
+		return true
 	}
 	if !time.Now().Before(g.until) || !s.canObserve(m, g.reviewer, g.admin, g.done) {
 		s.loseLocked("lost", "Потеряно подтверждение присутствия или право наблюдения · "+g.reviewer.Principal)
@@ -187,7 +205,7 @@ func (b *Broker) SSHReviewProof(id, token string, done <-chan struct{}, after in
 	g := s.review
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.done != done || g.token != token || !s.presentLocked(b.Directory) {
+	if g.chat || g.done != done || g.token != token || !s.presentLocked(b.Directory) {
 		return ""
 	}
 	if after != g.cursor {
@@ -216,6 +234,9 @@ func (b *Broker) ReviewSSH(v Visitor, admin bool, done <-chan struct{}, id strin
 	g := s.review
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.chat {
+		return zero, ErrHidden
+	}
 	if s.ctx.Err() != nil || g.ended || !time.Now().Before(g.until) {
 		return zero, ErrConflict
 	}
@@ -285,21 +306,27 @@ func (b *Broker) ReviewSSH(v Visitor, admin bool, done <-chan struct{}, id strin
 		if _, ok := s.current(m); !ok {
 			return zero, ErrHidden
 		}
-		status, message := "rejected", "Запуск отклонён"
-		approved := action.Action == "approve"
-		if approved {
-			status, message = "approved", "Разрешён один запуск"
-		}
-		if err := s.approvalEvent(a, status, message+" · "+v.Principal); err != nil {
-			return zero, err
-		}
-		g.pending = nil
-		g.notices.notify()
-		a.result <- approved
+		return zero, s.decideLocked(a, action.Action == "approve", "веб-портал")
 	default:
 		return zero, ErrConflict
 	}
 	return zero, nil
+}
+
+// Caller holds review.mu and has revalidated the reviewer and exact request.
+func (s *sshSession) decideLocked(a *sshApproval, approved bool, via string) error {
+	g := s.review
+	status, message := "rejected", "Запуск отклонён"
+	if approved {
+		status, message = "approved", "Разрешён один запуск"
+	}
+	if err := s.approvalEvent(a, status, message+" · "+g.reviewer.Principal+" · "+via); err != nil {
+		return err
+	}
+	g.pending = nil
+	g.notices.notify()
+	a.result <- approved
+	return nil
 }
 
 func (s *sshSession) approveSSH(m *Manager, command string, closed <-chan struct{}) (bool, error) {

@@ -27,8 +27,8 @@
       revision:s.revision, enabled:el('enabled').checked,
       servers:s.servers.map(server => ({
         target:server.target, mode:server.mode,
-        requireObserver:server.requireObserver,
-        approval:server.requireObserver && server.mode === 'controlled' ?
+        requireObserver:server.requireObserver, chatApproval:server.chatApproval,
+        approval:(server.requireObserver || server.chatApproval) && server.mode === 'controlled' ?
           [...server.approval].filter(name => server.allow.has(name) && !names(server.deny).includes(name)).sort() : [],
         reviewers:[...server.reviewers].sort(), groups:[...server.groups].sort(),
         allow:server.mode === 'controlled' ? [...server.allow] : [],
@@ -79,7 +79,7 @@
         return prefix + 'Снимите отметки с недоступных пользователей или групп.';
       if (data.enabled && !server.reviewers.length && !server.groups.length)
         return prefix + 'Выберите хотя бы одного аудитора или группу AD.';
-      if (!data.enabled && server.requireObserver) return prefix+'Для обязательного наблюдения нужна запись сеансов.';
+      if (!data.enabled && (server.requireObserver || server.chatApproval)) return prefix+'Для согласования или наблюдения нужна запись сеансов.';
       if (!data.enabled && (server.mode === 'controlled' || server.alert.length))
         return prefix + 'Перед отключением записи выберите интерактивный режим и очистите тревоги.';
       if (server.mode === 'controlled' && !server.allow.length)
@@ -108,7 +108,7 @@
       row.setAttribute('aria-pressed',String(i === s.index));
       const mode = server.mode === 'controlled' ? 'Строгий' : 'Интерактивный';
       row.querySelector('small').textContent = mode +
-        (server.requireObserver ? ' · С аудитором' : '') + (server.commandRules.length ? ' · Правил '+server.commandRules.length : '') + (marked ? ' · Изменён' : '');
+        (server.requireObserver ? ' · С аудитором' : server.chatApproval ? ' · Через чат' : '') + (server.commandRules.length ? ' · Правил '+server.commandRules.length : '') + (marked ? ' · Изменён' : '');
       const users = server.reviewers.length, groups = server.groups.length;
       row.dataset.unassigned = String(data.enabled && !users && !groups);
       row.querySelector('.ssh-setting-access').textContent = users || groups ?
@@ -122,7 +122,9 @@
       const hadRules = s.original.servers[s.index].mode === 'controlled';
       el('observer').checked = current.requireObserver;
       el('observer').disabled = !data.enabled && !current.requireObserver;
-      el('approval-box').hidden = !strict || !current.requireObserver;
+      el('chat').checked = current.chatApproval;
+      el('chat').disabled = !data.enabled && !current.chatApproval;
+      el('approval-box').hidden = !strict || !(current.requireObserver || current.chatApproval);
       const choices = current.allow.filter(name => !current.deny.includes(name));
       const box = el('approval'), key = JSON.stringify([s.index,choices]);
       if (box.dataset.options !== key) {
@@ -628,7 +630,7 @@
     s.servers = (data.servers || []).map(server => ({
       target:server.target,names:server.names || [],active:server.active || 0,
       mode:server.mode,allow:new Set(server.allow || []),
-      requireObserver:!!server.requireObserver,approval:new Set(server.approval || []),
+      requireObserver:!!server.requireObserver,chatApproval:!!server.chatApproval,approval:new Set(server.approval || []),
       catalog:new Map((server.catalog || []).map(e => [e.name,e.variants])),
       reviewers:new Set(server.reviewers || []),groups:new Set(server.groups || []),
       commandRules:(server.commandRules || []).map(rule => ({
@@ -800,6 +802,8 @@
       const rulesChanged = server.mode !== old.mode ||
         ['allow','deny','alert'].some(key => !same([...server[key]].sort(),[...old[key]].sort()));
       const personal = ruleChanges(server,old,s.servers[i]);
+      if (old.chatApproval !== server.chatApproval) personal.push([server.target+' · '+
+        (server.chatApproval ? 'Согласование в личном чате без TOTP и обязательного эфира. Параметры операций видны ведущему аудитору в чате.' : 'Снять требование согласования через чат.'),true]);
       if (old.requireObserver !== server.requireObserver) personal.push([server.target+' · '+
         (server.requireObserver ? 'Подключаться только с независимым аудитором.' : 'Снять требование присутствия аудитора.'),!server.requireObserver]);
       if (!same(old.approval,server.approval)) personal.push([server.target+' · '+
@@ -827,12 +831,13 @@
         ...a.groups.filter(id => !b.groups.includes(id)).map(id => 'AD · '+(s.groups.get(id) || id))
       ];
       const added = changes(server,old), removed = changes(old,server);
-      if (added.length) lines.push([server.target+(server.requireObserver ?
+      if (added.length) lines.push([server.target+(server.chatApproval ?
+        ' · Назначить для согласования в чате и просмотра записей — ' : server.requireObserver ?
         ' · Назначить для наблюдения, согласования и просмотра архива — ' :
         ' · Назначить для просмотра эфира и архива — ')+added.join(', ')]);
       if (removed.length) {
         lines.push([server.target+' · Снять назначения — '+removed.join(', ')]);
-        if (old.requireObserver) lines.push(['Если текущий аудитор потеряет доступ к серверу, сеанс завершится.',true]);
+        if (old.requireObserver || old.chatApproval) lines.push(['Если текущий аудитор потеряет доступ к серверу, сеанс завершится.',true]);
       }
     }
     if (affected.length) {
@@ -859,6 +864,12 @@
   el('enabled').onchange = update;
   el('observer').onchange = () => {
     commandServer().requireObserver = el('observer').checked;
+    if (commandServer().requireObserver) commandServer().chatApproval = false;
+    update();
+  };
+  el('chat').onchange = () => {
+    commandServer().chatApproval = el('chat').checked;
+    if (commandServer().chatApproval) commandServer().requireObserver = false;
     update();
   };
   el('server-search').oninput = filterServers;

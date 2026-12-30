@@ -157,10 +157,10 @@ func openConfigured(ctx context.Context, t Target, cols, rows int, cfg *ssh.Clie
 		if err := t.Policy.Validate(); err != nil {
 			return nil, err
 		}
-		policy = Policy{RequireObserver: t.Policy.RequireObserver, Approval: slices.Clone(t.Policy.Approval), Mode: t.Policy.Mode, Catalog: t.Policy.Catalog.Clone(), Allow: slices.Clone(t.Policy.Allow),
+		policy = Policy{ChatApproval: t.Policy.ChatApproval, RequireObserver: t.Policy.RequireObserver, Approval: slices.Clone(t.Policy.Approval), Mode: t.Policy.Mode, Catalog: t.Policy.Catalog.Clone(), Allow: slices.Clone(t.Policy.Allow),
 			Deny: slices.Clone(t.Policy.Deny), Alert: slices.Clone(t.Policy.Alert)}
 	}
-	if policy.RequireObserver {
+	if policy.NeedsReview() {
 		if t.Observer == nil || t.Audit == nil || len(policy.Approval) > 0 && t.Approve == nil {
 			return nil, errors.New("ssh: missing observer")
 		}

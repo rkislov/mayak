@@ -103,7 +103,7 @@ function setupSSHNotices({attached, openRequest}) {
     const button = document.createElement('button');
     button.className = 'choice ad-primary';
     button.disabled = !!attached() && attached()!==item.session;
-    button.textContent = button.disabled ? 'Идёт наблюдение' : item.kind==='approval' ? 'К решению' : 'Открыть эфир';
+    button.textContent = button.disabled ? 'Идёт наблюдение' : item.chat ? 'Уточнить' : item.kind==='approval' ? 'К решению' : 'Открыть эфир';
     button.onclick = () => visit(item);
     line.append(info,button);
     return line;
@@ -124,7 +124,7 @@ function setupSSHNotices({attached, openRequest}) {
   }
   function replace(next,connected) {
     clearTimeout(expiry);
-    const visible = next.filter(n=>deadline(n)>now() && (n.kind==='connection' || n.kind==='approval' && attached()===n.session));
+    const visible = next.filter(n=>deadline(n)>now() && (n.kind==='connection' || n.kind==='approval' && (n.chat || attached()===n.session)));
     const changed = online!==connected || items.length!==visible.length || items.some((n,i)=>n.id!==visible[i].id);
     items = visible;
     online = connected;

@@ -203,6 +203,13 @@ func commandRuleChanges(before SSHSettingsView, after *sshSettings) string {
 			rules[r.Subject] = r
 		}
 		var lines []string
+		if old.ChatApproval != server.ChatApproval {
+			label := "отключено"
+			if server.ChatApproval {
+				label = "включено"
+			}
+			lines = append(lines, "Согласование в мессенджере без эфира · "+label)
+		}
 		if old.RequireObserver != server.RequireObserver {
 			label := "отключено"
 			if server.RequireObserver {

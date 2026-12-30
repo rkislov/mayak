@@ -18,11 +18,13 @@ import (
 // no login/session rights. Resolve both the identity and current assignments
 // from the live stores before each attempt, even if nobody is signed in.
 func (b *Broker) deliveryRights(v Visitor) sshReviewRights {
-	m := b.Directory
+	return b.Directory.offlineRights(v, slices.Contains(b.DomainAdmins, v.Principal))
+}
+
+func (m *Manager) offlineRights(v Visitor, admin bool) sshReviewRights {
 	if v.ObjectID == "" {
 		return nil
 	}
-	var admin bool
 	if v.Local {
 		if m.Local == nil {
 			return nil
@@ -36,7 +38,6 @@ func (b *Broker) deliveryRights(v Visitor) sshReviewRights {
 		if g, _ := m.auditMember(v); g == nil {
 			return nil
 		}
-		admin = slices.Contains(b.DomainAdmins, v.Principal)
 	}
 	return m.sshRights(v, admin)
 }
@@ -70,6 +71,9 @@ func deliveryText(portal string, n SSHNotice) string {
 	prompt := "Запрос на подключение по SSH. Нужен независимый аудитор."
 	if n.Kind == "approval" {
 		prompt = "Запрос на согласование операции SSH. Решение принимает только ведущий аудитор в текущем эфире."
+		if n.Chat {
+			prompt = "Запрос на согласование операции SSH. Решение принимает ведущий аудитор в мессенджере."
+		}
 	}
 	return fmt.Sprintf("Маяк · %s\nСрок ответа до %s.\nОткройте портал для проверки актуальности запроса.\n%s/#ssh-request=%s", prompt, n.Expires.UTC().Format("02.01.2006 15:04:05 UTC"), strings.TrimSuffix(portal, "/"), n.ID)
 }
@@ -115,6 +119,8 @@ func (b *Broker) deliver(ctx context.Context, job noticeJob) sshnotify.Result {
 	d.mu.Lock()
 	current := d.contact(contactKey(c.Owner, c.Channel))
 	cfg, sender := d.profile.Config, d.sender
+	canVote := buttons(cfg, c.Channel) && job.notice.Chat && d.unique(c)
+	epoch := d.generation[c.Channel]
 	d.mu.Unlock()
 	if !enabled(cfg, c.Channel) || current.Revision != c.Revision || !b.deliveryRights(c.Owner)[dbaudit.SSHScopeID(s.target)] {
 		return sshnotify.Result{}
@@ -122,6 +128,11 @@ func (b *Broker) deliver(ctx context.Context, job noticeJob) sshnotify.Result {
 	n, ok := s.notice(c.Owner, nil, true)
 	if !ok || n.ID != job.notice.ID {
 		return sshnotify.Result{}
+	}
+	if transport, ok := sender.(cardSender); ok && canVote {
+		if card, ok := s.eventCard(c, n, cfg.PortalURL); ok {
+			return d.sendCard(ctx, transport, c, n, card, epoch)
+		}
 	}
 	return sender.Send(ctx, c.Channel, c.Address, deliveryText(cfg.PortalURL, n))
 }
@@ -135,6 +146,7 @@ func (b *Broker) StartSSHDelivery(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	b.stopDelivery = cancel
 	b.sshWG.Go(func() { b.dispatch(ctx) })
+	b.sshWG.Go(func() { b.watchTelegram(ctx) })
 }
 
 // Only live requests are deliverable. A snapshot replaces any obsolete work,
@@ -206,6 +218,7 @@ func (b *Broker) dispatch(ctx context.Context) {
 		case <-changes:
 			changes = nil
 		case <-tick.C:
+			b.Directory.delivery.pruneActions()
 			changes = nil
 		case done := <-results:
 			running[done.channel]--
