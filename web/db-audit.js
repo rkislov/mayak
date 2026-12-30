@@ -8,16 +8,22 @@
     return node;
   };
   const root = el('db-audit'), confirm = el('audit-confirm'), canvas = el('audit-canvas');
+  const video = el('audit-video'), download = el('audit-download');
   const ctx = canvas.getContext('2d');
   const kinds = {open:'Подключение',close:'Закрытие',query:'Запрос',reply:'Ответ',prepare:'Подготовка',denied:'Отказ',
-    client:'Клиент',ui:'Действие',read:'Чтение',stop:'Завершение',login:'Вход'};
+    client:'Клиент',ui:'Действие',read:'Чтение',stop:'Завершение',login:'Вход',input:'Ввод',video:'Запись экрана'};
+  const inputs = {move:'Движение мыши',down:'Нажатие кнопки мыши',up:'Отпускание кнопки мыши',wheel:'Прокрутка',
+    keyDown:'Нажатие клавиши',keyUp:'Отпускание клавиши',reset:'Сброс ввода'};
   const actions = {click:'Щелчок',select:'Выделение',table:'Выбор объекта',execute:'Запуск SQL',page:'Страница',
     begin:'Начало транзакции',commit:'Подтверждение',rollback:'Откат',cancel:'Отмена',scroll:'Прокрутка',edit:'Редактирование'};
   const statuses = {ok:'Успешно',denied:'Запрещено',error:'Ошибка',running:'Выполняется',unknown:'Исход неизвестен'};
-  const desc = e => e.kind === 'ui' ? (actions[e.data?.action] || 'Действие') +
+  const desc = e => e.kind === 'input' ? [inputs[e.data?.type] || 'Ввод',e.data?.code].filter(Boolean).join(' · ') :
+    e.kind === 'ui' ? (actions[e.data?.action] || 'Действие') +
     (e.data?.index && ['table','page','select'].includes(e.data.action) ? ' №' + e.data.index : '') : kinds[e.kind] || e.kind;
-  const stamp = e => new Date(e.at).toLocaleString('ru-RU');
-  const client = e => e.kind === 'read' ? 'Просмотр записей' : e.client === 'web' ? 'SQL-редактор' : e.client === 'ssh' ? 'Меню SSH' : 'Внешний клиент';
+  const dateTime = new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'medium'});
+  const stamp = e => dateTime.format(new Date(e.at));
+  const client = e => e.kind === 'read' ? 'Просмотр записей' : e.client === 'web' ? 'SQL-редактор' :
+    e.client === 'dbeaver' ? 'DBeaver' : e.client === 'ssh' ? 'Меню SSH' : 'Внешний клиент';
   const engine = e => e.protocol ? protocolName(e.protocol) : 'СУБД';
   const api = '/api/db-audit';
   const canExport = typeof canvas.captureStream === 'function' && typeof MediaRecorder !== 'undefined' &&
@@ -96,7 +102,7 @@
     if (exportJob) return;
     pause();
     clearDetails();
-    current = {session:e.session,meta:e,events:[],jump:alert ? e.seq : null};
+    current = {session:e.session,meta:e,events:[],jump:alert ? e.seq : null,remote:e.client === 'dbeaver',start:0};
     list();
     load(current);
   }
@@ -120,7 +126,11 @@
           }
         }
       }
-      if (!incoming.length && s.events.length) return;
+      if (!incoming.length && s.events.length) {
+        if (s.remote) recording(s);
+        return;
+      }
+      if (incoming.some(e => e.client === 'dbeaver')) s.remote = true;
       for (const e of incoming) s.events.push(e);
       if (!s.events.length) {
         put('audit-empty','Для этого сеанса нет событий.');
@@ -128,35 +138,126 @@
       }
       const first = !frames.length;
       appendFrames(incoming);
-      filterEvents();
+      filterEvents(false);
       el('audit-empty').hidden = true;
       el('audit-content').hidden = false;
       el('audit-stop').hidden = !active.has(s.session);
       put('audit-session',[s.meta.user,s.meta.database].filter(Boolean).join(' · '));
       put('audit-meta',[engine(s.meta),client(s.meta),s.meta.role,s.meta.connection].filter(Boolean).join(' · '));
-      el('audit-seek').max = frames.length-1;
-      el('audit-play').disabled = frames.length === 0;
-      el('audit-export').disabled = !canExport;
-      if (!canExport) put('audit-video-status','В этом браузере нет записи WebM.');
+      el('audit-replay').hidden = s.remote;
+      if (s.remote) recording(s);
+      else {
+        el('audit-seek').max = frames.length-1;
+        el('audit-play').disabled = frames.length === 0;
+        el('audit-export').disabled = !canExport;
+        if (!canExport) put('audit-video-status','В этом браузере нет записи WebM.');
+      }
       const next = first ? Math.max(0,frames.findIndex(f => f.event.seq === s.jump)) : position;
-      seek(next);
+      seek(next,first);
       if (first && matchMedia('(max-width:1023px)').matches) el('audit-inspector').scrollIntoView();
     } catch {
       if (current === s) put('audit-status','Не удалось получить хронологию. Выберите сеанс повторно.');
     } finally { s.loading = false; }
   }
-  function filterEvents() {
+  function offset(ms) {
+    const seconds = Math.floor(ms/1000);
+    return Math.floor(seconds/60) + ':' + String(seconds%60).padStart(2,'0') +
+      '.' + String(ms%1000).padStart(3,'0');
+  }
+  function clearVideo() {
+    video.onloadedmetadata = video.onerror = null;
+    if (video.hasAttribute('src')) {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    }
+    download.removeAttribute('href');
+    download.removeAttribute('download');
+    el('audit-recording').hidden = true;
+    put('audit-duration','');
+  }
+  function recording(s) {
+    if (video.hasAttribute('src')) return;
+    const event = s.events.findLast(e => e.kind === 'video');
+    if (!event || event.status !== 'ok' || !event.data || !s.session || s.session === '.' || s.session === '..') {
+      put('audit-video-status',active.has(s.session) ? 'Запись экрана будет готова после завершения сеанса.' :
+        event?.status === 'ok' ? 'Нет доступа к записи экрана.' : 'Запись экрана недоступна.');
+      return;
+    }
+    const path = api + '/' + encodeURIComponent(s.session) + '/video';
+    const ms = event.data.durationMs;
+    put('audit-duration','Экран DBeaver' + (Number.isSafeInteger(ms) ? ' · ' + offset(ms) : ''));
+    put('audit-video-status','');
+    download.href = path;
+    download.download = 'mayak-dbeaver-' + s.session + '.webm';
+    video.onerror = () => {
+      if (current === s && video.error) put('audit-video-status','Не удалось воспроизвести WebM. Проверьте права или скачайте запись.');
+    };
+    el('audit-recording').hidden = false;
+    video.src = path;
+  }
+  function seekVideo(e) {
+    if (e.kind !== 'input' || !Number.isSafeInteger(e.data?.ms) || e.data.ms < 0 || !video.hasAttribute('src')) return;
+    video.pause();
+    function jump() {
+      video.onloadedmetadata = null;
+      video.currentTime = Math.min(e.data.ms/1000,video.duration || Infinity);
+    }
+    if (video.readyState >= 1) jump();
+    else video.onloadedmetadata = jump;
+  }
+  // Pointer events can fill a long session. Search all available records,
+  // but keep only a single page of buttons and handlers in the DOM.
+  const pageSize = 200;
+  const timeline = el('audit-timeline');
+  function filterEvents(reset = true) {
+    if (!current) return;
     const needle = el('audit-event-filter').value.trim().toLowerCase();
-    const nodes = el('audit-timeline').children;
+    const matches = current.matches = [];
     for (let i=0; i<frames.length; i++) {
       const e = frames[i].event;
-      nodes[i].hidden = !!needle && ![e.sql,e.data?.sql,e.message,e.rule,desc(e),statuses[e.status],stamp(e)].join(' ').toLowerCase().includes(needle);
+      if (!needle || [e.sql,e.data?.sql,e.message,e.rule,desc(e),statuses[e.status],stamp(e)].join(' ').toLowerCase().includes(needle)) matches.push(i);
     }
+    renderPage(reset ? 0 : current.start,!reset);
   }
-  el('audit-event-filter').oninput = filterEvents;
+  function renderPage(start,keepScroll = false) {
+    const scroll = keepScroll ? timeline.scrollTop : 0;
+    current.start = start;
+    const matches = current.matches;
+    const end = Math.min(start+pageSize,matches.length);
+    el('audit-pages').hidden = matches.length <= pageSize;
+    el('audit-prev').disabled = start === 0;
+    el('audit-next').disabled = end === matches.length;
+    put('audit-range',(start+1) + '–' + end + ' из ' + matches.length);
+    const nodes = document.createDocumentFragment();
+    for (const i of matches.slice(start,end)) {
+      const e = frames[i].event;
+      const button = item(desc(e),[stamp(e),statuses[e.status],e.rule].filter(Boolean).join(' · '),e.alert || e.kind === 'denied');
+      button.dataset.kind = e.kind;
+      button.dataset.index = i;
+      if (i === position) button.setAttribute('aria-current','true');
+      button.onclick = () => {
+        if (exportJob) return;
+        pause();
+        seek(i);
+        if (current.remote) seekVideo(e);
+        if (matchMedia('(max-width:1023px)').matches) el('audit-inspector').scrollIntoView();
+      };
+      nodes.append(button);
+    }
+    if (!matches.length) nodes.append(make('p','Ничего не найдено','text-sm text-muted p-3'));
+    timeline.replaceChildren(nodes);
+    timeline.scrollTop = scroll;
+  }
+  el('audit-prev').onclick = () => renderPage(current.start-pageSize);
+  el('audit-next').onclick = () => renderPage(current.start+pageSize);
+  el('audit-event-filter').oninput = () => filterEvents();
   function appendFrames(events) {
-    const timeline = el('audit-timeline');
     for (const e of events) {
+      if (current.remote) {
+        frames.push({event:e});
+        continue;
+      }
       const prev = frames.at(-1);
       const frame = {...prev,event:e};
       const data = e.data || {};
@@ -183,16 +284,7 @@
         if (data.action === 'select') frame.row = data.index;
         if (data.action === 'scroll') frame.scroll = data.index;
       }
-      const i = frames.length;
       frames.push(frame);
-      const button = item(desc(e),[stamp(e),statuses[e.status],e.rule].filter(Boolean).join(' · '),e.alert || e.kind === 'denied');
-      button.onclick = () => {
-        if (exportJob) return;
-        pause();
-        seek(i);
-        if (matchMedia('(max-width:1023px)').matches) el('audit-inspector').scrollIntoView();
-      };
-      timeline.append(button);
     }
   }
 
@@ -234,13 +326,25 @@
   }
   function detail(e) {
     const box = el('audit-detail'), data = e.data || {};
-    const fields = [stamp(e),'№' + e.seq,desc(e),statuses[e.status],e.alert && 'Тревога',e.rule && 'Правило ' + e.rule];
+    const fields = [stamp(e),'№' + e.seq,e.channel && 'JDBC ' + e.channel,desc(e),statuses[e.status],e.alert && 'Тревога',e.rule && 'Правило ' + e.rule];
     box.replaceChildren(make('p',fields.filter(Boolean).join(' · '),'font-medium text-accent'));
     if (e.message && e.message !== data.tag) box.append(make('p',e.message));
     if (e.sql) box.append(make('strong','Шаблон SQL'),make('pre',e.sql));
     if (data.sql && data.sql !== e.sql) box.append(make('strong','SQL'),make('pre',data.sql));
     if (data.params != null) box.append(make('strong','Параметры'),make('pre',JSON.stringify(data.params,null,2)));
     if (e.kind === 'ui') box.append(make('p','Координаты ' + data.x + ' × ' + data.y + ' из 1000'));
+    if (e.kind === 'input') {
+      if (!e.data) box.append(make('p','Детали ввода недоступны.'));
+      else {
+        const parts = [];
+        if (Number.isSafeInteger(data.ms)) parts.push('Время на записи ' + offset(data.ms));
+        if (['move','down','up','wheel'].includes(data.type)) parts.push('Координаты ' + (data.x || 0) + ' × ' + (data.y || 0));
+        if (data.button) parts.push(['','Левая кнопка','Средняя кнопка','Правая кнопка'][data.button]);
+        if (data.delta) parts.push((data.delta > 0 ? 'Вниз · ' : 'Вверх · ') + Math.abs(data.delta));
+        box.append(make('p',parts.join(' · ')));
+      }
+    }
+    if (e.kind === 'video' && Number.isSafeInteger(data.durationMs)) box.append(make('p','Длительность ' + offset(data.durationMs)));
     if (e.kind === 'reply') {
       box.append(make('p',[data.tag,(e.ms || 0)+' мс','Строк ' + (e.rows || data.rows?.length || 0),
         'Изменено ' + (e.affected || data.affected || 0),e.tx || data.transaction ? 'Транзакция открыта' : 'Нет открытой транзакции',
@@ -329,18 +433,26 @@
       ctx.restore();
     }
   }
-  function seek(index) {
+  function seek(index,follow = true) {
     if (!frames[index]) return;
-    const timeline = el('audit-timeline');
-    timeline.children[position]?.removeAttribute('aria-current');
+    timeline.querySelector('[aria-current]')?.removeAttribute('aria-current');
     position = index;
-    const button = timeline.children[index];
-    button.setAttribute('aria-current','true');
-    const top = button.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
-    if (top < 0 || top + button.offsetHeight > timeline.clientHeight) timeline.scrollTop += top;
+    let button = timeline.querySelector('[data-index="' + index + '"]');
+    if (!button && follow) {
+      const match = current.matches.indexOf(index);
+      if (match !== -1) {
+        renderPage(Math.floor(match/pageSize)*pageSize);
+        button = timeline.children[match%pageSize];
+      }
+    }
+    if (button) {
+      button.setAttribute('aria-current','true');
+      const top = button.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
+      if (follow && (top < 0 || top + button.offsetHeight > timeline.clientHeight)) timeline.scrollTop += top;
+    }
     put('audit-position',(index+1) + ' / ' + frames.length);
     el('audit-seek').value = index;
-    draw(frames[index]);
+    if (!current.remote) draw(frames[index]);
     detail(frames[index].event);
   }
   function pause() {
@@ -349,7 +461,7 @@
     put('audit-play','Воспроизвести');
   }
   function play() {
-    if (!frames.length) return;
+    if (!frames.length || current?.remote) return;
     if (position === frames.length-1) seek(0);
     put('audit-play','Пауза');
     let start = performance.now();
@@ -394,7 +506,7 @@
     put('audit-video-status',ready ? 'Экспорт завершён.' : save ? 'Браузер не записал видео. Повторите экспорт.' : 'Экспорт остановлен.');
   }
   function exportVideo() {
-    if (!current || !frames.length || exportJob || !canExport) return;
+    if (!current || current.remote || !frames.length || exportJob || !canExport) return;
     pause();
     seek(0);
     let stream;
@@ -441,12 +553,14 @@
   function clearDetails() {
     finishExport(exportJob,false);
     pause();
+    clearVideo();
     current = undefined;
     position = 0;
     frames = [];
     el('audit-content').hidden = true;
     el('audit-empty').hidden = false;
     el('audit-event-filter').value = '';
+    el('audit-pages').hidden = true;
     put('audit-empty','Выберите сеанс или тревогу.');
     for (const id of ['audit-meta','audit-session','audit-timeline','audit-detail','audit-video-status']) el(id).replaceChildren();
     ctx.clearRect(0,0,canvas.width,canvas.height);
@@ -509,9 +623,11 @@
   };
   const poll = setInterval(refresh,10000);
   document.addEventListener('signedout',dispose);
+  el('account')?.addEventListener('submit',close);
   document.addEventListener('visibilitychange',() => {
     if (disposed) return;
     if (document.hidden) {
+      video.pause();
       pause();
       finishExport(exportJob,false);
     } else refresh();

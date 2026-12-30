@@ -335,6 +335,24 @@ func TestNativeDatabaseBoundary(t *testing.T) {
 	}
 }
 
+func TestConnectorSelectLimit(t *testing.T) {
+	m := &mysqlWire{}
+	for _, test := range []struct {
+		q    string
+		want int
+	}{{"200", 200}, {"501", maxRows}, {"DEFAULT", 0}} {
+		q := "SET sql_select_limit=" + test.q
+		if _, ok, err := m.local(q); err != nil || !ok || m.selectLimit != test.want || Check("mysql", true, q) == nil {
+			t.Fatal("unsafe local limit", q)
+		}
+	}
+	for _, s := range []string{"0", "-1", "DEFAULT; SELECT 1", "1; DELETE FROM items", "9999999999999999", "@max"} {
+		if _, ok, _ := m.local("SET SQL_SELECT_LIMIT=" + s); ok || m.selectLimit != 0 {
+			t.Fatal("invalid limit accepted", s)
+		}
+	}
+}
+
 func TestNativeDriverSetup(t *testing.T) {
 	// Driver initialization is answered locally, never by relaxing the SQL
 	// policy on the target. An appended statement must invalidate the probe.

@@ -28,7 +28,7 @@ var (
 // format arbitrary fields as free-form CEF messages.
 func cef(e Event) string {
 	switch e.Kind {
-	case "open", "close", "query", "reply", "prepare", "denied", "client", "read", "stop", "login":
+	case "open", "close", "query", "reply", "prepare", "denied", "client", "read", "stop", "login", "video":
 	default:
 		return ""
 	}
@@ -72,7 +72,7 @@ func cef(e Event) string {
 	if shortID.MatchString(e.Rule) {
 		fmt.Fprintf(&b, " cs5Label=rule cs5=%s", e.Rule)
 	}
-	if e.Client == "web" || e.Client == "native" || e.Client == "ssh" {
+	if e.Client == "web" || e.Client == "native" || e.Client == "ssh" || e.Client == "dbeaver" {
 		fmt.Fprintf(&b, " cs6Label=client cs6=%s", e.Client)
 	}
 	fmt.Fprintf(&b, " cn1Label=durationMs cn1=%d cn2Label=rows cn2=%d cn3Label=affected cn3=%d flexString1Label=transaction flexString1=%t flexString2Label=alert flexString2=%t",

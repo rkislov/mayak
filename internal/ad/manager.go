@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/rkislov/mayak/internal/dbaudit"
+	"github.com/rkislov/mayak/internal/dbvideo"
 	"github.com/rkislov/mayak/internal/localuser"
 )
 
@@ -115,6 +116,7 @@ var ErrConflict = errors.New("настройки уже изменены в др
 var ErrBusy = errors.New("идёт сверка AD. Повторите через несколько секунд")
 
 type Manager struct {
+	video        *dbvideo.Store
 	Local        *localuser.Store
 	cat          catalog
 	box          cipher.AEAD

@@ -17,7 +17,7 @@ import (
 	"github.com/rkislov/mayak/internal/webauth"
 )
 
-//go:embed users.html users.js index.html account.html login.html mayak.css theme.js desktop.html desktop.js directory.html directory.js portal.html portal.js connections.html connections.js terminal.js database.js db-audit.js ssh-menu.js xterm.min.js
+//go:embed users.html users.js index.html account.html login.html mayak.css theme.js desktop.html desktop.js directory.html directory.js portal.html portal.js connections.html connections.js terminal.js database.js dbeaver.js db-audit.js ssh-menu.js xterm.min.js
 var assets embed.FS
 
 func valid(theme string) bool {

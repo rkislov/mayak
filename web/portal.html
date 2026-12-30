@@ -89,6 +89,10 @@
    </div>
    <div class="portal-actions">
     <button class="choice ad-primary browser-open">Подключиться</button>
+    <button class="choice dbeaver-open bg-soft text-accent" aria-haspopup="dialog" aria-controls="db-notice">
+     <svg class="size-4 stroke-current stroke-2 fill-none" viewBox="0 0 24 24" aria-hidden="true"><use href="#screen"/></svg>
+     DBeaver
+    </button>
     <button class="choice native-rdp bg-soft text-accent" aria-haspopup="dialog" aria-controls="native-dialog">
      <svg class="size-4 stroke-current stroke-2 fill-none" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
      Скачать .rdp
@@ -209,9 +213,41 @@
   <p id="db-notice-target" class="mt-1 text-sm font-medium text-accent break-words"></p>
   <p id="db-notice-message" class="mt-4 text-sm"></p>
   <p class="mt-2 text-sm text-muted">В зависимости от настроек возможна полная запись текста SQL, параметров запросов и возвращённых значений. Не указывайте пароли и другие секреты в запросах.</p>
+  <label id="dbeaver-agreement" class="flex items-start gap-3 p-3 mt-4 rounded-2xl bg-soft text-accent text-sm font-medium cursor-pointer" hidden>
+   <input type="checkbox" class="accent-accent size-5 shrink-0" id="dbeaver-consent" autocomplete="off">
+   Я согласен на запись удалённого экрана, нажатий клавиш и действий мыши в сеансе DBeaver.
+  </label>
   <div class="mt-5 flex flex-wrap gap-2 justify-end">
    <button id="db-notice-back" class="choice" autofocus>Отмена</button>
    <button id="db-notice-continue" class="choice ad-primary">Продолжить</button>
+  </div>
+ </dialog>
+ <dialog id="dbeaver-dialog" class="tile text-ink backdrop:bg-black/60 m-auto" aria-labelledby="dbeaver-title">
+  <div id="dbeaver-view">
+   <header class="flex items-center gap-2 sm:gap-3 px-3 py-2 sm:p-3">
+    <div class="icon max-sm:hidden"><svg class="size-6 fill-none stroke-current stroke-[1.7]" viewBox="0 0 24 24" aria-hidden="true"><use href="#screen"/></svg></div>
+    <div class="min-w-0 flex-1">
+     <h2 class="font-semibold truncate" id="dbeaver-title"></h2>
+     <p id="dbeaver-context" class="text-xs text-muted truncate"></p>
+    </div>
+    <span id="dbeaver-record" class="flex items-center gap-1.5 text-xs font-medium text-muted before:rounded-full before:size-2 before:bg-red-500" hidden>Запись</span>
+    <button id="dbeaver-expand" class="choice bg-soft text-accent" aria-label="На весь экран" title="На весь экран" aria-pressed="false">
+     <svg class="size-5 fill-none stroke-current stroke-2" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg>
+    </button>
+    <button id="dbeaver-close" class="choice ad-primary" autofocus>Завершить</button>
+   </header>
+   <div id="dbeaver-stage">
+    <div id="dbeaver-progress" class="text-center max-w-lg p-4">
+     <svg class="mx-auto size-11 fill-none stroke-current stroke-[1.4]" viewBox="0 0 24 24" aria-hidden="true"><use href="#database-icon"/></svg>
+     <p class="font-semibold mt-3">DBeaver</p>
+     <p class="mt-2 text-sm break-words" id="dbeaver-status" role="status"></p>
+    </div>
+    <canvas id="dbeaver-screen" width="1280" height="800" hidden tabindex="0" role="application" aria-label="Удалённый рабочий стол DBeaver" aria-describedby="dbeaver-hint" aria-keyshortcuts="Shift+Escape"></canvas>
+   </div>
+   <footer class="flex items-center justify-between gap-2 py-2 px-4 text-xs text-muted">
+    <span id="dbeaver-hint" role="status"></span>
+    <span class="max-sm:hidden">US · 1280 × 800</span>
+   </footer>
   </div>
  </dialog>
  <dialog id="sql-dialog" class="tile text-ink backdrop:bg-black/50 m-auto" aria-labelledby="sql-title">
@@ -315,6 +351,7 @@
       </div>
       <button id="audit-stop" class="choice bg-soft text-accent" hidden>Завершить сеанс</button>
      </header>
+     <section id="audit-replay" aria-label="Воспроизведение по событиям">
      <canvas id="audit-canvas" width="1280" height="720" class="block w-full h-auto rounded-xl" role="img" aria-label="Воспроизведение по записанным событиям базы данных"></canvas>
      <div class="flex gap-2 flex-wrap items-center my-2">
       <button id="audit-play" class="choice ad-primary">Воспроизвести</button>
@@ -324,6 +361,15 @@
       <button id="audit-export" class="choice bg-soft text-accent">Скачать WebM</button>
      </div>
      <p class="text-xs text-muted">Видео строится по событиям журнала. Длинные паузы сокращены. Экран внешнего клиента недоступен. Полные данные смотрите в деталях события.</p>
+     </section>
+     <section id="audit-recording" aria-label="Запись экрана DBeaver" hidden>
+      <video id="audit-video" class="w-full aspect-[8/5] max-h-[55dvh] object-contain bg-black rounded-xl" controls playsinline preload="metadata" disablepictureinpicture disableremoteplayback aria-label="Запись удалённого экрана DBeaver"></video>
+      <div class="flex items-center flex-wrap gap-2 mt-2">
+       <p id="audit-duration" class="text-sm font-medium mr-auto"></p>
+       <a id="audit-download" class="choice bg-soft text-accent" download>Скачать WebM</a>
+      </div>
+      <p class="mt-2 text-xs text-muted">Выберите действие мыши или клавиатуры в хронологии, чтобы перейти к этому моменту. Запись может содержать персональные данные.</p>
+     </section>
      <p id="audit-video-status" role="status" class="text-sm text-accent mt-1"></p>
      <section class="mt-4 border-t border-line pt-3">
       <h3 class="font-semibold text-sm">Детали события</h3>
@@ -335,6 +381,11 @@
     <h3 class="font-semibold text-sm">Хронология</h3>
     <input id="audit-event-filter" type="search" class="ad-field" autocomplete="off" spellcheck="false" aria-label="Поиск по событиям сеанса" placeholder="SQL или событие">
     <div id="audit-timeline" class="overflow-auto min-h-0 grid gap-1 content-start"></div>
+    <div id="audit-pages" class="flex items-center justify-between gap-1 text-xs tabular-nums text-muted" hidden>
+     <button id="audit-prev" class="choice bg-soft text-accent" aria-label="Предыдущие события">←</button>
+     <span id="audit-range" role="status"></span>
+     <button id="audit-next" class="choice bg-soft text-accent" aria-label="Следующие события">→</button>
+    </div>
    </aside>
   </div>
  </dialog>
@@ -349,6 +400,7 @@
 </main>
 <script defer id="terminal-runtime" src="/terminal.js"></script>
 <script defer src="/database.js"></script>
+<script defer src="/dbeaver.js"></script>
 <!--audit-->
 <script defer src="/portal.js"></script>
 </div></body></html>

@@ -4,29 +4,46 @@
   const dialog = el('native-dialog');
   const download = el('native-download');
   const notice = el('db-notice');
+  const consent = el('dbeaver-consent'), proceed = el('db-notice-continue');
   let grant;
 
-  function warnRecording(d,native) {
+  function warnRecording(d,client) {
     if (notice.open || opening) return;
+    const remote = client === 'dbeaver', native = client === 'native';
+    el('dbeaver-agreement').hidden = !remote;
+    consent.checked = false;
+    proceed.disabled = remote;
+    proceed.textContent = remote ? 'Открыть DBeaver' : 'Продолжить';
     el('db-notice-target').textContent = d.name + ' · ' + protocolName(d.protocol) + ' · ' + d.database;
-    el('db-notice-message').textContent = 'Администраторы видят события подключения, запросы и решения правил доступа. ' +
+    el('db-notice-message').textContent = remote ?
+      'Сеанс длится до 15 минут. Маяк записывает экран DBeaver, все переданные нажатия клавиш, действия мыши, SQL и ответы базы. Запись доступна назначенным аудиторам. Ввод передаётся только при фокусе на удалённом экране. Другие окна и локальный буфер обмена не захватываются. Не вводите пароли.' :
+      'Администраторы видят события подключения, запросы и решения правил доступа. ' +
       (native ? 'Журнал отражает обмен с сервером базы данных.' :
         'В SQL-редакторе также записываются действия для воспроизведения сеанса. Другие окна не захватываются.');
-    el('db-notice-continue').onclick = () => {
+    proceed.onclick = () => {
+      if (!notice.open || (remote && !consent.checked)) return;
       notice.close();
       const current = entries.find(item => item.id === d.id && item.protocol === d.protocol &&
-        item.database === d.database && item.control === d.control && (native ? item.native : item.available));
+        item.database === d.database && item.control === d.control &&
+        (remote ? item.dbeaver === true : native ? item.native : item.available));
       if (!current) {
         el('launch-error').textContent = 'Права изменились. Проверьте список подключений.';
         return;
       }
-      if (native) requestNative(current);
+      if (remote) dbeaverDesktop.open(current);
+      else if (native) requestNative(current);
       else sqlEditor.open(current);
     };
     notice.showModal();
   }
+  consent.onchange = () => { proceed.disabled = !consent.checked; };
   el('db-notice-back').onclick = () => notice.close();
-  notice.onclose = () => { if (!notice.open && notice.isConnected) el('db-notice-continue').onclick = null; };
+  notice.onclose = () => {
+    if (notice.open) return;
+    consent.checked = false;
+    proceed.onclick = null;
+  };
+  document.addEventListener('signedout',() => notice.close());
   window.addEventListener('pagehide',() => notice.close());
 
   function reveal(visible) {
@@ -224,8 +241,14 @@
         }
         native.setAttribute('aria-label',(db ? 'Открыть в клиенте БД · ' : ssh ? 'Открыть в SSH-клиенте · ' : 'Скачать .rdp · ') + d.name);
         native.disabled = opening;
-        native.onclick = () => db ? warnRecording(d,true) : requestNative(d);
+        native.onclick = () => db ? warnRecording(d,'native') : requestNative(d);
       } else native.remove();
+      const remote = row.querySelector('.dbeaver-open');
+      if (db && d.dbeaver === true) {
+        remote.disabled = opening;
+        remote.setAttribute('aria-label','Открыть DBeaver · ' + d.name);
+        remote.onclick = () => warnRecording(d,'dbeaver');
+      } else remote.remove();
       if (d.agent) { open.textContent = 'Меню SSH · личный ключ'; open.setAttribute('aria-controls','ssh-menu'); open.setAttribute('aria-label','Вход с личным ключом · ' + d.name); }
       open.disabled = !d.available || opening || (ssh && !d.control);
       if (!d.available) open.textContent = ssh || db ? 'Недоступно' : 'Порт не настроен';
@@ -238,7 +261,7 @@
           return;
         }
         if (ssh) return sshTerminal.open(d);
-        if (db) return warnRecording(d,false);
+        if (db) return warnRecording(d,'web');
         opening = true;
         el('launch-error').textContent = '';
         for (const item of el('desktops').querySelectorAll('button')) item.disabled = true;
@@ -275,6 +298,7 @@
       }
       sshTerminal.sync(list);
       sqlEditor.sync(list);
+      dbeaverDesktop.sync(list);
       el('summary').textContent = 'Доступно подключений · ' + list.length;
       const key = JSON.stringify(list);
       if (previous !== key) {

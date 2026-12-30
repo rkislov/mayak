@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"strconv"
 	"strings"
 )
 
@@ -23,11 +24,12 @@ const (
 
 type mysqlWire struct {
 	*nativeConn
-	in    io.Reader
-	out   io.Writer
-	seq   byte
-	last  uint32
-	stmts map[uint32]*myStatement
+	in          io.Reader
+	out         io.Writer
+	seq         byte
+	last        uint32
+	stmts       map[uint32]*myStatement
+	selectLimit int
 }
 
 func (m *mysqlWire) read(limit int) ([]byte, error) {
@@ -238,7 +240,22 @@ func (m *mysqlWire) column(name string) error {
 func (m *mysqlWire) local(sql string) (Result, bool, error) {
 	var r Result
 	// These exact driver probes describe this endpoint, never the target.
-	switch strings.ToUpper(strings.TrimSpace(sql)) {
+	upper := strings.ToUpper(strings.TrimSpace(sql))
+	// Connector/J uses this session setting for Statement.setMaxRows.
+	// Limit the already bounded response, never send a SET to the target.
+	if value, ok := strings.CutPrefix(upper, "SET SQL_SELECT_LIMIT="); ok {
+		if value == "DEFAULT" {
+			m.selectLimit = 0
+		} else {
+			n, err := strconv.ParseUint(value, 10, 31)
+			if err != nil || n == 0 || strconv.FormatUint(n, 10) != value {
+				return r, false, nil
+			}
+			m.selectLimit = min(int(n), maxRows)
+		}
+		return r, true, nil
+	}
+	switch upper {
 	case "SELECT @@MAX_ALLOWED_PACKET":
 		v := "2097152"
 		r.Columns, r.Rows = []string{"@@max_allowed_packet"}, [][]*string{{&v}}
@@ -274,6 +291,10 @@ func (m *mysqlWire) run(sql string, args []any, prepared bool) error {
 			return err
 		}
 		return m.failure(1142, "42000", err.Error())
+	}
+	if !local && m.selectLimit > 0 && len(r.Rows) > m.selectLimit {
+		r.Rows = r.Rows[:m.selectLimit]
+		r.Truncated = true
 	}
 	if len(r.Columns) == 0 {
 		return m.ok(r.Affected)

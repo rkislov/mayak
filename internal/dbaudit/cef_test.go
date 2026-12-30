@@ -41,13 +41,17 @@ func TestCEFAllowlist(t *testing.T) {
 	if strings.Contains(msg, "private") || strings.Contains(msg, "SELECT") {
 		t.Fatal("event payload exported")
 	}
+	e.Kind, e.Client = "video", "dbeaver"
+	if msg := cef(e); !strings.Contains(msg, "|db-video|") || !strings.Contains(msg, "cs6=dbeaver") || strings.Contains(msg, "private") {
+		t.Fatal("unsafe video CEF")
+	}
 	injected := "bad\nname=private|\\"
 	e.Client, e.User, e.Protocol, e.Status, e.Role = injected, injected, injected, injected, injected
 	e.Rule, e.Database, e.Session, e.Connection = injected, injected, injected, injected
 	if msg := cef(e); strings.Contains(msg, "private") || strings.ContainsAny(msg, "\n\r\\") {
 		t.Fatal("CEF extension injection")
 	}
-	for _, kind := range []string{"ui", "other", injected} {
+	for _, kind := range []string{"ui", "input", "other", injected} {
 		e.Kind = kind
 		if cef(e) != "" {
 			t.Fatal("unexpected event exported")

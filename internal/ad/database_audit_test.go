@@ -36,7 +36,7 @@ func TestDBAuditAccessAndDenial(t *testing.T) {
 		t.Fatal(err)
 	}
 	value := "private-row"
-	if err := s.reply(time.Now(), dbgate.Result{Tag: "SELECT", Rows: [][]*string{{&value}}}, nil); err != nil {
+	if err := s.replyOn(&s.dbChannel, time.Now(), dbgate.Result{Tag: "SELECT", Rows: [][]*string{{&value}}}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.command("query", "ALTER USER u PASSWORD 'do-not-keep'"); err == nil {

@@ -63,6 +63,9 @@ func (m *Manager) openAudit() error {
 		}
 		names[r.Name] = true
 	}
+	if err := m.openVideo(); err != nil {
+		return err
+	}
 	var err error
 	m.audit, err = dbaudit.Open(m.cat.StateDir, m.box, cfg.Syslog)
 	return err
@@ -110,9 +113,13 @@ func (s *dbSession) record(e dbaudit.Event) error {
 }
 
 func (s *dbSession) command(stage, sql string, args ...any) error {
+	return s.commandOn(&s.dbChannel, stage, sql, args...)
+}
+
+func (s *dbSession) commandOn(ch *dbChannel, stage, sql string, args ...any) error {
 	tag, obj, masked, ok := dbgate.Inspect(s.event.Protocol, sql)
 	cfg := s.manager.cat.Publisher.Audit
-	e := dbaudit.Event{Kind: stage, SQL: masked, Status: "ok", Tx: s.inTx.Load()}
+	e := dbaudit.Event{Channel: ch.number, Kind: stage, SQL: masked, Status: "ok", Tx: ch.inTx.Load()}
 	if stage == "query" {
 		e.Status = "running"
 	}
@@ -126,7 +133,7 @@ func (s *dbSession) command(stage, sql string, args ...any) error {
 			}
 		}
 	}
-	if cfg.Full && ok && stage != "client" {
+	if cfg.Full && (ok && stage != "client" || s.client() == "dbeaver") {
 		var err error
 		e.Data, err = json.Marshal(map[string]any{"sql": sql, "params": args})
 		if err != nil {
@@ -147,8 +154,8 @@ func (s *dbSession) command(stage, sql string, args ...any) error {
 	}
 	return nil
 }
-func (s *dbSession) reply(start time.Time, r dbgate.Result, err error) error {
-	e := dbaudit.Event{Kind: "reply", Status: "ok", Message: r.Tag, Rows: len(r.Rows), Affected: r.Affected, Tx: r.Transaction, MS: time.Since(start).Milliseconds()}
+func (s *dbSession) replyOn(ch *dbChannel, start time.Time, r dbgate.Result, err error) error {
+	e := dbaudit.Event{Channel: ch.number, Kind: "reply", Status: "ok", Message: r.Tag, Rows: len(r.Rows), Affected: r.Affected, Tx: r.Transaction, MS: time.Since(start).Milliseconds()}
 	if err != nil {
 		e.Status, e.Message = "error", "СУБД отклонила запрос или произошла ошибка"
 		if dbgate.IsDenied(err) {
@@ -245,8 +252,7 @@ func (b *Broker) AuditEvents(admin, id string, after int64) ([]dbaudit.Event, er
 	if len(ev) != 0 && ev[0].Kind != "read" {
 		// Journal every nonempty page, even a direct request with a nonzero
 		// cursor. Group inspections by reviewer and UTC day, not one file per click.
-		inspection := cardID("audit-reads/" + time.Now().UTC().Format("2006-01-02") + "/" + admin)
-		if err = m.audit.Append(dbaudit.Event{Session: inspection, User: admin, Kind: "read", Status: "ok", Client: "web", Connection: id, Message: "Просмотр сеанса " + id}); err != nil {
+		if err = m.inspectDB(admin, id, "Просмотр сеанса "); err != nil {
 			return nil, err
 		}
 	}

@@ -17,6 +17,7 @@ type Config struct {
 
 // Append assigns Seq (one-based within a session) and At (UTC).
 type Event struct {
+	Channel    uint32          `json:"channel,omitempty"`
 	Seq        int64           `json:"seq"`
 	At         time.Time       `json:"at"`
 	Session    string          `json:"session"`

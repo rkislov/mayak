@@ -30,11 +30,20 @@ type DBAdmission struct {
 	Expires  *time.Time     `json:"expires,omitempty"`
 }
 
+// JDBC can open independent connections within one desktop. Neither a
+// refusal nor an audit event may inherit another connection's transaction.
+type dbChannel struct {
+	number uint32
+	inTx   atomic.Bool
+}
+
 type dbSession struct {
+	dbChannel
 	manager      *Manager
 	visitor      Visitor
 	done         <-chan struct{}
 	released     chan struct{}
+	desktopDone  chan struct{}
 	id, instance string
 	control      bool
 	ctx          context.Context
@@ -47,7 +56,6 @@ type dbSession struct {
 	event        dbaudit.Event
 	recordMu     sync.Mutex
 	ended        bool
-	inTx         atomic.Bool
 }
 
 func (s *dbSession) grant() (publication, bool) {
@@ -92,6 +100,20 @@ func (b *Broker) reserveDB(v Visitor, id string, done <-chan struct{}, client st
 	var empty DBAdmission
 	if b.closed || done == nil || v.ObjectID == "" || b.Directory == nil || b.Directory.cat.Publisher == nil {
 		return nil, empty, ErrHidden
+	}
+	if client == "dbeaver" {
+		if b.Directory.cat.Publisher.DBeaver == nil || b.Directory.video == nil {
+			return nil, empty, ErrHidden
+		}
+		active := 0
+		for _, other := range b.db {
+			if other.desktopDone != nil {
+				active++
+			}
+		}
+		if active >= 2 {
+			return nil, empty, ErrCapacity
+		}
 	}
 	s := &dbSession{manager: b.Directory, visitor: v, id: id, done: done, released: make(chan struct{})}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
@@ -146,6 +168,9 @@ func (b *Broker) reserveDB(v Visitor, id string, done <-chan struct{}, client st
 		s.cancel()
 		return nil, empty, err
 	}
+	if client == "dbeaver" {
+		s.desktopDone = make(chan struct{})
+	}
 	b.db[key] = s
 	log.Printf("БД · допуск %s %s, пользователь %q, подключение %s, запись %t", p.Protocol, s.client(), v.Principal, id, s.control)
 	b.dbWG.Go(func() { b.watchDB(key, s) })
@@ -178,6 +203,9 @@ func (b *Broker) watchDB(key string, s *dbSession) {
 		if conn != nil {
 			conn.Close()
 		}
+		if s.desktopDone != nil {
+			<-s.desktopDone // finalize the video before the last journal entry
+		}
 		s.activity.Lock()
 		s.record(dbaudit.Event{Kind: "close", Status: "ok", Tx: s.inTx.Load()})
 		s.activity.Unlock()
@@ -204,6 +232,10 @@ func (b *Broker) watchDB(key string, s *dbSession) {
 }
 
 func (s *dbSession) open(ctx context.Context) (*checkedDB, error) {
+	return s.openChannel(ctx, &s.dbChannel)
+}
+
+func (s *dbSession) openChannel(ctx context.Context, ch *dbChannel) (*checkedDB, error) {
 	p, ok := s.current()
 	if !ok {
 		return nil, ErrHidden
@@ -221,18 +253,21 @@ func (s *dbSession) open(ctx context.Context) (*checkedDB, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &checkedDB{Session: conn, s: s}
+	c := &checkedDB{Session: conn, s: s, ch: ch}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.current(); !ok || ctx.Err() != nil {
 		conn.Close()
 		return nil, ErrHidden
 	}
-	if err := s.record(dbaudit.Event{Kind: "login", Status: "ok"}); err != nil {
+	if err := s.record(dbaudit.Event{Channel: ch.number, Kind: "login", Status: "ok"}); err != nil {
 		conn.Close()
 		return nil, err
 	}
-	s.conn = c
+	// Each DBeaver JDBC channel is owned and closed by dbgate.Serve.
+	if s.desktopDone == nil {
+		s.conn = c
+	}
 	return c, nil
 }
 
@@ -269,6 +304,7 @@ func (s *dbSession) serve(login dbgate.Login, expires time.Time) {
 // Both native and web queries pass this boundary, including every execution
 // of a prepared statement. Write only to the protected journal.
 type checkedDB struct {
+	ch *dbChannel
 	dbgate.Session
 	s *dbSession
 }
@@ -281,8 +317,8 @@ func (c *checkedDB) Query(ctx context.Context, sql string, args ...any) (dbgate.
 		s.cancel()
 		return dbgate.Result{}, ErrHidden
 	}
-	if err := s.command("query", sql, args...); err != nil {
-		return dbgate.Result{Transaction: s.inTx.Load()}, err
+	if err := s.commandOn(c.ch, "query", sql, args...); err != nil {
+		return dbgate.Result{Transaction: c.ch.inTx.Load()}, err
 	}
 	if _, ok := s.current(); !ok {
 		s.cancel()
@@ -290,8 +326,8 @@ func (c *checkedDB) Query(ctx context.Context, sql string, args ...any) (dbgate.
 	}
 	start := time.Now()
 	r, err := c.Session.Query(ctx, sql, args...)
-	s.inTx.Store(r.Transaction)
-	if e := s.reply(start, r, err); e != nil {
+	c.ch.inTx.Store(r.Transaction)
+	if e := s.replyOn(c.ch, start, r, err); e != nil {
 		return dbgate.Result{}, dbgate.ErrClosed
 	}
 	if _, ok := s.current(); !ok {
@@ -398,8 +434,8 @@ func (c *checkedDB) Describe(ctx context.Context, text string) ([]uint32, []stri
 	}
 	ids, cols, err := d.Describe(ctx, text)
 	if err != nil {
-		c.s.inTx.Store(false)
-		c.s.record(dbaudit.Event{Kind: "reply", Status: "error", Message: "Не удалось подготовить запрос"})
+		c.ch.inTx.Store(false)
+		c.s.record(dbaudit.Event{Channel: c.ch.number, Kind: "reply", Status: "error", Message: "Не удалось подготовить запрос"})
 	}
 	if _, ok := c.s.current(); !ok {
 		return nil, nil, ErrHidden

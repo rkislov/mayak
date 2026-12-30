@@ -23,7 +23,7 @@ func admin(r *http.Request) bool {
 func WithDirectory(overview http.Handler, b *ad.Broker) http.Handler {
 	api := directoryAPI(b)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/ssh-menu.js" || r.URL.Path == "/portal.js" || r.URL.Path == "/database.js" || r.URL.Path == "/terminal.js" || r.URL.Path == "/xterm.min.js" || strings.HasPrefix(r.URL.Path, "/api/desktops") {
+		if r.URL.Path == "/ssh-menu.js" || r.URL.Path == "/portal.js" || r.URL.Path == "/database.js" || r.URL.Path == "/dbeaver.js" || r.URL.Path == "/terminal.js" || r.URL.Path == "/xterm.min.js" || strings.HasPrefix(r.URL.Path, "/api/desktops") {
 			if _, ok := webauth.Current(r); !ok {
 				w.WriteHeader(403)
 				return
@@ -52,7 +52,7 @@ func directoryAPI(b *ad.Broker) http.Handler {
 		m = b.Directory
 	}
 	mux := http.NewServeMux()
-	for _, file := range []string{"directory.js", "portal.js", "connections.js", "users.js", "terminal.js", "database.js", "db-audit.js", "ssh-menu.js", "xterm.min.js"} {
+	for _, file := range []string{"directory.js", "portal.js", "connections.js", "users.js", "terminal.js", "database.js", "dbeaver.js", "db-audit.js", "ssh-menu.js", "xterm.min.js"} {
 		mux.Handle("GET /"+file, http.FileServerFS(assets))
 	}
 	write := func(w http.ResponseWriter, data any) {
@@ -100,6 +100,7 @@ func directoryAPI(b *ad.Broker) http.Handler {
 	})
 	sshRoutes(mux, b)
 	databaseRoutes(mux, b)
+	dbeaverRoutes(mux, b)
 	dbAuditRoutes(mux, b)
 	mux.HandleFunc("GET /api/desktops/ssh-menu", func(w http.ResponseWriter, r *http.Request) {
 		id, _ := webauth.Current(r)

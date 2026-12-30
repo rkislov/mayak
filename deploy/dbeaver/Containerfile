@@ -1,0 +1,28 @@
+FROM docker.io/library/debian:trixie-slim AS driver
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openjdk-21-jdk-headless
+COPY MayakDriver.java /src/
+RUN cd /src && javac -encoding UTF-8 MayakDriver.java && jar cf /mayak.jar *.class
+
+FROM docker.io/library/debian:trixie-slim
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    xvfb openbox libgtk-3-0t64 libxtst6 libxfixes3 libxrender1 libxi6 libxt6t64 \
+    libsecret-1-0 libgl1 libasound2t64 fonts-dejavu-core python3 python3-pil \
+    dbus-x11 x11-utils && rm -rf /var/lib/apt/lists/* \
+    && useradd --uid 10001 --no-create-home --home /tmp/home --shell /usr/sbin/nologin desktop
+COPY dbeaver-ce-26.3.0-linux-*.tar.gz /opt/
+COPY postgresql-42.7.7.jar mysql-connector-j-8.4.0.jar /opt/
+WORKDIR /opt
+RUN case "$(dpkg --print-architecture)" in \
+      arm64) hash=2141c907f7d43f402370ef7ac07fea8e88c7d05f8e533cb3e508a90d956c083f; arch=aarch64;; \
+      amd64) hash=3d0653a4afbf0ffc7e7927ea793f1a59afb245c48702b5db757b83fd963a02d5; arch=x86_64;; \
+      *) exit 1;; esac && \
+    echo "$hash  dbeaver-ce-26.3.0-linux-$arch.tar.gz" | sha256sum -c - && \
+    echo "157963d60ae66d607e09466e8c0cdf8087e9cb20d0159899ffca96bca2528460  postgresql-42.7.7.jar" | sha256sum -c - && \
+    echo "d77962877d010777cff997015da90ee689f0f4bb76848340e1488f2b83332af5  mysql-connector-j-8.4.0.jar" | sha256sum -c - && \
+    tar -xzf "dbeaver-ce-26.3.0-linux-$arch.tar.gz" && chmod a+r /opt/*.jar && chmod -R a+rX /opt/dbeaver && \
+    sed -i 's/-Xmx1024m/-Xmx640m/' dbeaver/dbeaver.ini
+COPY --from=driver /mayak.jar /opt/mayak.jar
+COPY --chmod=0555 desktop.py /opt/desktop.py
+ENV HOME=/tmp/home LANG=C.UTF-8 DISPLAY=:77 GDK_BACKEND=x11 NO_AT_BRIDGE=1 XDG_RUNTIME_DIR=/tmp/runtime
+USER 10001:10001
+ENTRYPOINT ["/usr/bin/python3","-I","-B","/opt/desktop.py"]
